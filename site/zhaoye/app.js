@@ -24,9 +24,234 @@ const previous = document.querySelector("#changes-prev");
 const next = document.querySelector("#changes-next");
 const position = document.querySelector("#changes-position");
 const starCount = document.querySelector("#star-count");
+const langToggle = document.querySelector("#lang-toggle");
+const langCode = document.querySelector("#lang-code");
 let cachedStars = fallback.stargazers_count;
 let liveStars = false;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const EN_STRINGS = {
+  page_title: "ZHAOYE｜Android Spectral Film Darkroom App",
+  page_description: "Zhaoye is an on-device spectral film darkroom app for Android with camera RAW decoding, film edges, live preview, and high-resolution export.",
+  brand_aria: "Zhaoye Home",
+  brand_name: "ZHAOYE <b>照夜</b>",
+  nav_gallery: "Gallery",
+  nav_visitors: "Visitors",
+  nav_download: "Download",
+  nav_changes: "Changelog",
+  nav_about: "About",
+  hero_title: "Not a filter,<br><em>a darkroom print.</em>",
+  hero_lede: "Zhaoye brings real film spectral response, negative development, and print paper curves to your phone. Every photo is exposed, developed, and scanned along the spectrum—never stamped with a color overlay.",
+  hero_download: "Download for Android",
+  hero_source: "Source Code",
+  hero_guide: "User Guide",
+  hero_screenshot_alt: "Zhaoye single-screen darkroom interface",
+  gallery_title: "Across winter,<br>through mountain & sea.",
+  gallery_intro: "The first six frames follow Japan's coast, snowfields, and nightscape; the next five trace Jiuzhaigou's turquoise pools and snowmelt. Every image was developed in Zhaoye with originals untouched.",
+  gallery_prev_aria: "Previous photo",
+  gallery_prev_btn: '<span aria-hidden="true">←</span> Prev',
+  gallery_next_aria: "Next photo",
+  gallery_next_btn: 'Next <span aria-hidden="true">→</span>',
+  photo_01_alt: "Winter coastal railway in Japan",
+  photo_01_cap: "<span>01</span>Winter Coast<em>Japan</em>",
+  photo_02_alt: "Snowfield road in Japan",
+  photo_02_cap: "<span>02</span>Over the Snowfield<em>Japan</em>",
+  photo_03_alt: "Tokyo night skyline",
+  photo_03_cap: "<span>03</span>City at Dusk<em>Japan</em>",
+  photo_04_alt: "Snow peaks and glacier",
+  photo_04_cap: "<span>04</span>Glacier Facet<em>Japan</em>",
+  photo_05_alt: "Tokyo Tower at night",
+  photo_05_cap: "<span>05</span>Tokyo Lights<em>Japan</em>",
+  photo_06_alt: "Mount Fuji and five-story pagoda",
+  photo_06_cap: "<span>06</span>Fuji Twilight<em>Japan</em>",
+  photo_07_alt: "Emerald lake and autumn forest in Jiuzhaigou",
+  photo_07_cap: "<span>07</span>Emerald Pool<em>Jiuzhaigou</em>",
+  photo_08_alt: "Winter snowmelt stream through forest",
+  photo_08_cap: "<span>08</span>Snowmelt Stream<em>Jiuzhaigou</em>",
+  photo_09_alt: "Sunlit alpine lake reflecting mountains",
+  photo_09_cap: "<span>09</span>Peaks on Water<em>Jiuzhaigou</em>",
+  photo_10_alt: "Blue creek in winter forest",
+  photo_10_cap: "<span>10</span>Forest Brook<em>Jiuzhaigou</em>",
+  photo_11_alt: "Submerged rocks in crystal clear water",
+  photo_11_cap: "<span>11</span>Eye of Clarity<em>Jiuzhaigou</em>",
+  gallery_end_title: "Not a color overlay—<br>a full darkroom print from scratch.",
+  gallery_end_cta: "Download Zhaoye <span>↗</span>",
+  gallery_next_eyebrow: "SCROLL DOWN · VISITORS",
+  gallery_next_text: "Where someone passed, the light remained.",
+  visitors_title: "Where someone passed,<br>the light remained.",
+  visitors_intro: "Only counts views, unique visitors, and coarse city locations. Raw IP addresses are never stored or used for ad profiling.",
+  stat_views: "Total Views",
+  stat_visitors: "Visitors",
+  stat_cities: "Cities",
+  stat_updated: "Latest Visit",
+  map_title: "Visitor Map",
+  map_subtitle: "Coarse city-level location",
+  map_alt: "World Map",
+  map_empty: "No visitor data yet",
+  places_empty: "Waiting for the first visitor",
+  download_title: "Pick a mirror that works for you",
+  download_intro: "Lanzou Cloud, Baidu Netdisk, and GitHub host the exact same signed APK. Install directly over older releases.",
+  dl_tag_cloud: "China Mirror",
+  dl_tag_global: "Global Direct",
+  dl_lanzou_title: "Lanzou Cloud",
+  dl_lanzou_desc: "Permanent shared folder, password ",
+  dl_period: ".",
+  dl_lanzou_cta: "Open Lanzou Cloud",
+  dl_baidu_title: "Baidu Netdisk",
+  dl_baidu_desc_pre: "Code ",
+  dl_baidu_desc_post: ", convenient if you already have the Baidu client.",
+  dl_baidu_cta: "Open Baidu Netdisk",
+  dl_github_desc: "Official arm64-v8a release APK hosted on GitHub Releases.",
+  dl_github_cta: "Download GitHub APK",
+  copy_hash: "Copy SHA-256",
+  changes_title: "Every print,<br>kept on the timeline.",
+  changes_intro: "Latest release on the left. Swipe horizontally on mobile or use arrows on desktop.",
+  changes_controls_aria: "Changelog navigation",
+  changes_prev_aria: "Newer release",
+  changes_next_aria: "Older release",
+  changes_track_aria: "Release changelog archive",
+  changes_loading: "Loading changelog…",
+  feat_1: "Measured film & paper profiles",
+  feat_2: "Real-engine fast path while dragging",
+  feat_3: "High-resolution export tier",
+  feat_4: "LibRaw decode & film-edge reprint",
+  about_title: "Let a negative<br>meet the light again.",
+  about_p1: "Named after “Zhaoye Bai” (Night-Shining White), Emperor Xuanzong's famed steed. In this pocket darkroom too, light must enter first before the image emerges.",
+  about_guide_link: "Read: An Android Film Darkroom, from RAW to Film-Edge Prints ↗",
+  about_cert_label: "Signing Certificate SHA-256: ",
+  footer_cookie: "Cookie Settings",
+  privacy_dialog_aria: "Cookie and analytics settings",
+  close_aria: "Close",
+  privacy_title: "Cookies & Analytics",
+  privacy_desc: "With your consent, one anonymous visit is counted and mapped to a coarse city via IP lookup. Raw IP addresses are never written to the database or used for ads.",
+  privacy_essential: "Essential Only",
+  privacy_accept: "Allow Analytics",
+  lightbox_aria: "Full-size photo viewer",
+};
+
+const EN_COUNTRY_BY_CODE = {
+  CN: "China",
+  HK: "Hong Kong, China",
+  MO: "Macao, China",
+  TW: "Taiwan, China",
+  US: "USA",
+  JP: "Japan",
+  KR: "South Korea",
+  SG: "Singapore",
+  GB: "UK",
+  AU: "Australia",
+  CA: "Canada",
+  DE: "Germany",
+  FR: "France",
+  MY: "Malaysia",
+  TH: "Thailand",
+  VN: "Vietnam",
+};
+
+const EN_CITY_NAMES = {
+  "广州": "Guangzhou",
+  "北京": "Beijing",
+  "成都": "Chengdu",
+  "深圳": "Shenzhen",
+  "南京": "Nanjing",
+  "东莞": "Dongguan",
+  "東莞": "Dongguan",
+  "佛山": "Foshan",
+  "惠州": "Huizhou",
+  "杭州": "Hangzhou",
+  "紹興": "Shaoxing",
+  "绍兴": "Shaoxing",
+  "上海": "Shanghai",
+  "合肥": "Hefei",
+  "濟南": "Jinan",
+  "济南": "Jinan",
+  "苏州": "Suzhou",
+  "蘇州": "Suzhou",
+  "武汉": "Wuhan",
+  "武漢": "Wuhan",
+  "南昌": "Nanchang",
+  "厦门": "Xiamen",
+  "廈門": "Xiamen",
+  "澳門": "Macao",
+  "澳门": "Macao",
+  "屏東": "Pingtung",
+  "屏东": "Pingtung",
+  "无锡": "Wuxi",
+  "無錫": "Wuxi",
+  "大連": "Dalian",
+  "大连": "Dalian",
+  "石家庄": "Shijiazhuang",
+  "石家莊": "Shijiazhuang",
+  "渝中區": "Chongqing",
+  "重庆": "Chongqing",
+  "乌鲁木齐": "Urumqi",
+  "烏魯木齊": "Urumqi",
+  "西安": "Xi'an",
+  "延邊朝鮮族自治州": "Yanbian",
+  "青島": "Qingdao",
+  "青岛": "Qingdao",
+  "香港": "Hong Kong",
+  "南寧": "Nanning",
+  "南宁": "Nanning",
+  "台州": "Taizhou",
+  "沈阳": "Shenyang",
+  "瀋陽": "Shenyang",
+  "天津": "Tianjin",
+  "长沙": "Changsha",
+  "長沙": "Changsha",
+  "郑州": "Zhengzhou",
+  "鄭州": "Zhengzhou",
+  "福州": "Fuzhou",
+  "昆明": "Kunming",
+  "哈尔滨": "Harbin",
+  "哈爾濱": "Harbin",
+  "宁波": "Ningbo",
+  "寧波": "Ningbo",
+  "温州": "Wenzhou",
+  "溫州": "Wenzhou",
+  "珠海": "Zhuhai",
+  "中山": "Zhongshan",
+  "湛江": "Zhanjiang",
+  "太原": "Taiyuan",
+  "兰州": "Lanzhou",
+  "贵阳": "Guiyang",
+  "海口": "Haikou",
+  "新加坡": "Singapore",
+  "東京都": "Tokyo",
+  "东京": "Tokyo",
+  "洛杉矶": "Los Angeles",
+  "洛杉磯": "Los Angeles",
+  "華盛頓哥倫比亞特區": "Washington, D.C.",
+  "华盛顿": "Washington, D.C.",
+  "釜山": "Busan",
+  "首尔": "Seoul",
+};
+
+function readInitialLang() {
+  const param = new URLSearchParams(window.location.search).get("lang");
+  if (param === "en" || param === "zh") return param;
+  try {
+    const stored = localStorage.getItem("zhaoye_lang");
+    if (stored === "en" || stored === "zh") return stored;
+  } catch {
+    // Default to Chinese if storage is unavailable.
+  }
+  return "zh";
+}
+
+let currentLang = readInitialLang();
+const zhDefaults = {
+  title: document.title,
+  description: document.querySelector('meta[name="description"]')?.getAttribute("content") || "",
+  text: new Map(),
+  html: new Map(),
+  alt: new Map(),
+  aria: new Map(),
+};
+document.querySelectorAll("[data-i18n]").forEach((el) => zhDefaults.text.set(el, el.textContent));
+document.querySelectorAll("[data-i18n-html]").forEach((el) => zhDefaults.html.set(el, el.innerHTML));
+document.querySelectorAll("[data-i18n-alt]").forEach((el) => zhDefaults.alt.set(el, el.getAttribute("alt") || ""));
+document.querySelectorAll("[data-i18n-aria]").forEach((el) => zhDefaults.aria.set(el, el.getAttribute("aria-label") || ""));
 
 const siteNav = document.querySelector(".nav");
 const navLinks = [...document.querySelectorAll(".nav nav a[href^='#']")];
@@ -95,7 +320,12 @@ observeReveal(document.querySelectorAll([
 
 function showStars(count, live) {
   const value = Number.isFinite(Number(count)) ? Number(count) : 0;
-  starCount.textContent = `${new Intl.NumberFormat("zh-CN").format(value)} Stars · ${live ? "点 Star" : "登录后点 Star"}`;
+  const formatted = new Intl.NumberFormat(currentLang === "en" ? "en-US" : "zh-CN").format(value);
+  if (currentLang === "en") {
+    starCount.textContent = `${formatted} Stars · ${live ? "Star on GitHub" : "Sign in to Star"}`;
+  } else {
+    starCount.textContent = `${formatted} Stars · ${live ? "点 Star" : "登录后点 Star"}`;
+  }
 }
 
 fetch("update.json", { cache: "no-store" })
@@ -122,10 +352,12 @@ copyHash?.addEventListener("click", async () => {
   const value = hashValue.textContent.trim();
   try {
     await navigator.clipboard.writeText(value);
-    copyHash.textContent = "已复制";
-    setTimeout(() => copyHash.textContent = "复制校验值", 1400);
+    copyHash.textContent = currentLang === "en" ? "Copied" : "已复制";
+    setTimeout(() => {
+      copyHash.textContent = currentLang === "en" ? EN_STRINGS.copy_hash : (zhDefaults.text.get(copyHash) || "复制校验值");
+    }, 1400);
   } catch {
-    window.prompt("复制 SHA-256", value);
+    window.prompt(currentLang === "en" ? "Copy SHA-256" : "复制 SHA-256", value);
   }
 });
 
@@ -155,7 +387,7 @@ function releaseCard(release, index) {
   if (index === 0) {
     const badge = document.createElement("span");
     badge.className = "latest-badge";
-    badge.textContent = "最新版本";
+    badge.textContent = currentLang === "en" ? "Latest" : "最新版本";
     topline.appendChild(badge);
   }
 
@@ -252,20 +484,46 @@ function syncChangelogScroll() {
   });
 }
 
-fetch("changelog.json", { cache: "no-store" })
-  .then((response) => response.ok ? response.json() : Promise.reject())
-  .then((releases) => {
-    const ordered = [...releases].sort((a, b) =>
-      isNewer(a.version, b.version) ? -1 : isNewer(b.version, a.version) ? 1 : 0);
-    track.replaceChildren(...ordered.map(releaseCard));
-    cards = [...track.querySelectorAll(".release-card")];
-    updateControls();
-  })
-  .catch(() => {
-    cards = [];
-    track.innerHTML = '<article class="release-card release-loading">更新记录暂时不可用</article>';
-    updateControls();
-  });
+const changelogCache = {};
+let changelogLoadSeq = 0;
+
+function renderChangelogReleases(releases) {
+  const ordered = [...releases].sort((a, b) =>
+    isNewer(a.version, b.version) ? -1 : isNewer(b.version, a.version) ? 1 : 0);
+  track.replaceChildren(...ordered.map(releaseCard));
+  cards = [...track.querySelectorAll(".release-card")];
+  currentIndex = Math.min(currentIndex, Math.max(0, cards.length - 1));
+  updateControls();
+}
+
+function loadChangelog(lang) {
+  const seq = ++changelogLoadSeq;
+  if (changelogCache[lang]) {
+    renderChangelogReleases(changelogCache[lang]);
+    return;
+  }
+  const url = lang === "en" ? "changelog.en.json" : "changelog.json";
+  fetch(url, { cache: "no-store" })
+    .then((response) => response.ok ? response.json() : Promise.reject())
+    .then((releases) => {
+      changelogCache[lang] = releases;
+      if (seq !== changelogLoadSeq) return;
+      renderChangelogReleases(releases);
+    })
+    .catch(() => {
+      if (lang === "en" && changelogCache.zh) {
+        if (seq === changelogLoadSeq) renderChangelogReleases(changelogCache.zh);
+        return;
+      }
+      if (seq !== changelogLoadSeq) return;
+      cards = [];
+      const fallbackMsg = currentLang === "en" ? "Changelog temporarily unavailable" : "更新记录暂时不可用";
+      track.innerHTML = `<article class="release-card release-loading">${fallbackMsg}</article>`;
+      updateControls();
+    });
+}
+
+loadChangelog(currentLang);
 
 previous?.addEventListener("click", () => setIndex(currentIndex - 1));
 next?.addEventListener("click", () => setIndex(currentIndex + 1));
@@ -426,16 +684,30 @@ document.addEventListener("keydown", (event) => {
 function updateGalleryPlayButton() {
   if (!galleryPlay) return;
   galleryPlay.setAttribute("aria-pressed", String(galleryAutoplayEnabled));
-  galleryPlay.setAttribute(
-    "aria-label",
-    galleryAutoplayEnabled ? "暂停自动播放" : "开始自动播放",
-  );
-  galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
-  galleryPlayLabel.textContent = galleryAutoplayEnabled ? "暂停播放" : "自动播放";
-  if (galleryStatus) {
-    galleryStatus.textContent = galleryAutoplayEnabled
-      ? "自动播放中 · 4 秒"
-      : "自动播放已暂停";
+  if (currentLang === "en") {
+    galleryPlay.setAttribute(
+      "aria-label",
+      galleryAutoplayEnabled ? "Pause autoplay" : "Start autoplay",
+    );
+    galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
+    galleryPlayLabel.textContent = galleryAutoplayEnabled ? "Pause" : "Autoplay";
+    if (galleryStatus) {
+      galleryStatus.textContent = galleryAutoplayEnabled
+        ? "Autoplay · 4s"
+        : "Autoplay paused";
+    }
+  } else {
+    galleryPlay.setAttribute(
+      "aria-label",
+      galleryAutoplayEnabled ? "暂停自动播放" : "开始自动播放",
+    );
+    galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
+    galleryPlayLabel.textContent = galleryAutoplayEnabled ? "暂停播放" : "自动播放";
+    if (galleryStatus) {
+      galleryStatus.textContent = galleryAutoplayEnabled
+        ? "自动播放中 · 4 秒"
+        : "自动播放已暂停";
+    }
   }
 }
 
@@ -555,6 +827,7 @@ let visitReported = false;
 let consentTimer = 0;
 let showAllPlaces = false;
 let lastRenderedLocations = [];
+let lastStatsData = null;
 const DEFAULT_VISIBLE_PLACES = 20;
 
 function readConsent() {
@@ -582,9 +855,15 @@ function setConsent(value) {
 function updateConsentStatusLabel() {
   if (!consentStatus) return;
   const current = readConsent();
-  if (current === "accepted") consentStatus.textContent = "当前：已同意匿名统计";
-  else if (current === "essential") consentStatus.textContent = "当前：仅必要功能";
-  else consentStatus.textContent = "";
+  if (currentLang === "en") {
+    if (current === "accepted") consentStatus.textContent = "Current: Analytics enabled";
+    else if (current === "essential") consentStatus.textContent = "Current: Essential only";
+    else consentStatus.textContent = "";
+  } else {
+    if (current === "accepted") consentStatus.textContent = "当前：已同意匿名统计";
+    else if (current === "essential") consentStatus.textContent = "当前：仅必要功能";
+    else consentStatus.textContent = "";
+  }
 }
 
 function showConsent() {
@@ -613,7 +892,24 @@ function recentLabel(value) {
   if (!value) return "—";
   const date = new Date(`${value.replace(" ", "T")}Z`);
   if (Number.isNaN(date.getTime())) return "—";
+  if (currentLang === "en") {
+    return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  }
   return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+function localizedPlaceName(place) {
+  if (currentLang !== "en") {
+    return place.country && place.country !== place.location
+      ? `${place.location} ${place.country}`
+      : place.location;
+  }
+  const city = EN_CITY_NAMES[place.location] || place.location;
+  const code = String(place.country_code || "").toUpperCase();
+  const country = EN_COUNTRY_BY_CODE[code] || place.country;
+  if (!country || country.toLowerCase() === city.toLowerCase()) return city;
+  if (code === "HK" || code === "MO") return country;
+  return `${city}, ${country}`;
 }
 
 function canonicalCountry(place) {
@@ -679,14 +975,12 @@ function renderPlaceTags(locations) {
   visitorPlaces.replaceChildren();
   const visible = showAllPlaces ? locations : locations.slice(0, DEFAULT_VISIBLE_PLACES);
   for (const [index, place] of visible.entries()) {
-    const placeName = place.country && place.country !== place.location
-      ? `${place.location} ${place.country}`
-      : place.location;
+    const placeName = localizedPlaceName(place);
     const tag = document.createElement("span");
     const name = document.createElement("span");
     const count = document.createElement("b");
     name.textContent = placeName;
-    count.textContent = `${place.visits} 次`;
+    count.textContent = currentLang === "en" ? `${place.visits}` : `${place.visits} 次`;
     tag.style.animationDelay = `${Math.min(index, 12) * 32}ms`;
     tag.append(name, count);
     visitorPlaces.appendChild(tag);
@@ -695,9 +989,15 @@ function renderPlaceTags(locations) {
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "places-toggle";
-    toggle.textContent = showAllPlaces
-      ? "收起部分地区"
-      : `展开全部 ${locations.length} 个地区`;
+    if (currentLang === "en") {
+      toggle.textContent = showAllPlaces
+        ? "Show fewer"
+        : `Show all ${locations.length} places`;
+    } else {
+      toggle.textContent = showAllPlaces
+        ? "收起部分地区"
+        : `展开全部 ${locations.length} 个地区`;
+    }
     toggle.addEventListener("click", () => {
       showAllPlaces = !showAllPlaces;
       renderPlaceTags(lastRenderedLocations);
@@ -707,12 +1007,13 @@ function renderPlaceTags(locations) {
   if (!visitorPlaces.children.length) {
     const empty = document.createElement("span");
     empty.className = "place-empty";
-    empty.textContent = "等待第一位访客";
+    empty.textContent = currentLang === "en" ? EN_STRINGS.places_empty : "等待第一位访客";
     visitorPlaces.appendChild(empty);
   }
 }
 
 function renderStats(data) {
+  lastStatsData = data;
   if (
     typeof data.github_stars === "number" &&
     Number.isFinite(data.github_stars) &&
@@ -722,9 +1023,10 @@ function renderStats(data) {
     cachedStars = data.github_stars;
     showStars(cachedStars, true);
   }
-  statViews.textContent = numberFormat.format(data.views || 0);
-  statVisitors.textContent = numberFormat.format(data.visitors || 0);
-  statCities.textContent = numberFormat.format(data.cities || 0);
+  const formatter = new Intl.NumberFormat(currentLang === "en" ? "en-US" : "zh-CN");
+  statViews.textContent = formatter.format(data.views || 0);
+  statVisitors.textContent = formatter.format(data.visitors || 0);
+  statCities.textContent = formatter.format(data.cities || 0);
   statUpdated.textContent = recentLabel(data.updated_at);
 
   const locations = mergeLocations(Array.isArray(data.locations) ? data.locations : []);
@@ -743,10 +1045,10 @@ function renderStats(data) {
     marker.style.top = `${((90 - place.lat) / 180) * 100}%`;
     marker.style.setProperty("--size", `${Math.round(10 + Math.sqrt(place.visits / maximum) * 20)}px`);
     marker.style.setProperty("--marker-delay", `${Math.min(index, 12) * 35}ms`);
-    const placeName = place.country && place.country !== place.location
-      ? `${place.location} ${place.country}`
-      : place.location;
-    marker.title = `${placeName} · ${place.visitors} 位访客 · ${place.visits} 次访问`;
+    const placeName = localizedPlaceName(place);
+    marker.title = currentLang === "en"
+      ? `${placeName} · ${place.visitors} ${place.visitors === 1 ? "visitor" : "visitors"} · ${place.visits} ${place.visits === 1 ? "visit" : "visits"}`
+      : `${placeName} · ${place.visitors} 位访客 · ${place.visits} 次访问`;
     marker.setAttribute("aria-label", marker.title);
     visitorMapPoints.appendChild(marker);
   }
@@ -822,12 +1124,183 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+function applyLanguage(lang, persist = true) {
+  currentLang = lang === "en" ? "en" : "zh";
+  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
+  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) {
+    metaDesc.setAttribute(
+      "content",
+      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
+    );
+  }
+  zhDefaults.text.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n");
+    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.html.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-html");
+    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.alt.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-alt");
+    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  zhDefaults.aria.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-aria");
+    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
+  if (langToggle) {
+    langToggle.setAttribute(
+      "aria-label",
+      currentLang === "en" ? "切换为中文" : "Switch to English",
+    );
+  }
+  if (persist) {
+    try {
+      localStorage.setItem("zhaoye_lang", currentLang);
+    } catch {
+      // Storage may be disabled in private browsing.
+    }
+  }
+  showStars(cachedStars, liveStars);
+  updateGalleryPlayButton();
+  updateConsentStatusLabel();
+  loadChangelog(currentLang);
+  if (lastStatsData) renderStats(lastStatsData);
+  if (lightbox && !lightbox.hidden && galleryButtons[lightboxPosition]) {
+    lightboxName.textContent = photoTitle(galleryButtons[lightboxPosition]);
+  }
+}
+
+langToggle?.addEventListener("click", () => {
+  applyLanguage(currentLang === "en" ? "zh" : "en");
+});
+
+applyLanguage(currentLang, false);
+
 refreshStats();
 window.setInterval(() => {
-  if (!document.hidden) refreshStats();
+  if (!document.hidden) function applyLanguage(lang, persist = true) {
+  currentLang = lang === "en" ? "en" : "zh";
+  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
+  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) {
+    metaDesc.setAttribute(
+      "content",
+      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
+    );
+  }
+  zhDefaults.text.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n");
+    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.html.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-html");
+    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.alt.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-alt");
+    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  zhDefaults.aria.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-aria");
+    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
+  if (langToggle) {
+    langToggle.setAttribute(
+      "aria-label",
+      currentLang === "en" ? "切换为中文" : "Switch to English",
+    );
+  }
+  if (persist) {
+    try {
+      localStorage.setItem("zhaoye_lang", currentLang);
+    } catch {
+      // Storage may be disabled in private browsing.
+    }
+  }
+  showStars(cachedStars, liveStars);
+  updateGalleryPlayButton();
+  updateConsentStatusLabel();
+  loadChangelog(currentLang);
+  if (lastStatsData) renderStats(lastStatsData);
+  if (lightbox && !lightbox.hidden && galleryButtons[lightboxPosition]) {
+    lightboxName.textContent = photoTitle(galleryButtons[lightboxPosition]);
+  }
+}
+
+langToggle?.addEventListener("click", () => {
+  applyLanguage(currentLang === "en" ? "zh" : "en");
+});
+
+applyLanguage(currentLang, false);
+
+refreshStats();
 }, 60_000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - lastStatsRefreshAt >= 60_000) {
-    refreshStats();
+    function applyLanguage(lang, persist = true) {
+  currentLang = lang === "en" ? "en" : "zh";
+  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
+  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+  const metaDesc = document.querySelector('meta[name="description"]');
+  if (metaDesc) {
+    metaDesc.setAttribute(
+      "content",
+      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
+    );
+  }
+  zhDefaults.text.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n");
+    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.html.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-html");
+    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+  });
+  zhDefaults.alt.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-alt");
+    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  zhDefaults.aria.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-aria");
+    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+  });
+  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
+  if (langToggle) {
+    langToggle.setAttribute(
+      "aria-label",
+      currentLang === "en" ? "切换为中文" : "Switch to English",
+    );
+  }
+  if (persist) {
+    try {
+      localStorage.setItem("zhaoye_lang", currentLang);
+    } catch {
+      // Storage may be disabled in private browsing.
+    }
+  }
+  showStars(cachedStars, liveStars);
+  updateGalleryPlayButton();
+  updateConsentStatusLabel();
+  loadChangelog(currentLang);
+  if (lastStatsData) renderStats(lastStatsData);
+  if (lightbox && !lightbox.hidden && galleryButtons[lightboxPosition]) {
+    lightboxName.textContent = photoTitle(galleryButtons[lightboxPosition]);
+  }
+}
+
+langToggle?.addEventListener("click", () => {
+  applyLanguage(currentLang === "en" ? "zh" : "en");
+});
+
+applyLanguage(currentLang, false);
+
+refreshStats();
   }
 });

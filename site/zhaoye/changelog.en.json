@@ -1,0 +1,228 @@
+[
+  {
+    "version": "0.2.6.1",
+    "date": "2026-12-17",
+    "title": "Fix Snapdragon 8 Elite / Adreno 830 Black Preview",
+    "summary": "Fixed solid black preview on Xiaomi 15 Ultra and other Snapdragon 8 Elite / Adreno 830 devices introduced in 0.2.6, and hardened Vulkan memory barriers and buffer pool reuse.",
+    "groups": [
+      {
+        "title": "Hotfix",
+        "items": [
+          "Probe direct-upload memory types against real STORAGE_BUFFER requirements on Adreno 830 and preserve buffer byte size on fallback so shaders never bind zero-sized buffers.",
+          "Separate direct host-visible pools from device-local compute pools, add end-of-batch host-read memory barriers, and add explicit memoryBarrierShared() to spectral integration.",
+          "Fix overly strict result buffer size checks when switching between different photo aspect ratios; verified on Xiaomi 15 Ultra (Adreno 830): ~25 ms full 800px render, ~7.2 ms slider reprint."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.6",
+    "date": "2026-12-17",
+    "title": "Foldable Dual-Pane Darkroom, 2–3× Vulkan Speedup & Unified Error Codes",
+    "summary": "Adaptive dual-pane darkroom for foldables and tablets, batched Vulkan compute for 2–3× faster previews, and a fix for Adreno 660 256 MiB export cutoff.",
+    "groups": [
+      {
+        "title": "Foldable & Wide-Screen Layout",
+        "items": [
+          "Automatically switches to a side-by-side dual-pane darkroom on unfolded inner displays and tablets (≥ 600dp), while keeping a single vertical column on narrow cover screens.",
+          "Handles smallestScreenSize configuration changes across fold/unfold transitions without recreating the darkroom or losing your edits.",
+          "Explicitly enforces dark status bar styling so system status icons stay legible even in light OS themes."
+        ]
+      },
+      {
+        "title": "Engine Performance & High-MP Export",
+        "items": [
+          "Rebuilt the Vulkan compute path with command batching, direct constant uploads, and persistent VkPipelineCache for 2–3× faster previews and film edges on Snapdragon 888 / Adreno 660.",
+          "Fixed Adreno 660 hardware SSBO cutoff past 256 MiB using 64-bit DMA row slicing so 42MP portrait RAWs export cleanly at full source size with film edges.",
+          "Extended tiled export protection to all high-resolution originals above 16MP."
+        ]
+      },
+      {
+        "title": "Diagnostics & Stability",
+        "items": [
+          "Added a unified error code system displaying stable codes, clear causes, and recovery hints while recording full native logs to diagnostics.",
+          "Hardened update manifest URL allowlists, RAW decode cleanup, and film-edge trailing-space handling."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.5",
+    "date": "2026-11-01",
+    "title": "Download Mirrors & RAW Film-Edge Fixes",
+    "summary": "Added more download mirrors to the update dialog and fixed high-resolution RAW film-edge compositing.",
+    "groups": [
+      {
+        "title": "Updates & Downloads",
+        "items": [
+          "Added Baidu Netdisk and official website links to the in-app update dialog.",
+          "Mirror URLs and passwords are now loaded dynamically from the live update manifest.",
+          "Settings download links share the same live manifest with built-in fallbacks when offline."
+        ]
+      },
+      {
+        "title": "RAW & Film Edge",
+        "items": [
+          "High-resolution RAW export dimensions are no longer capped by preview size.",
+          "Large RAW exports now preserve the selected film gate aspect ratio and framing.",
+          "Edge markings and date imprints stay layered cleanly above high-resolution prints."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.4.1",
+    "date": "2026-10-31",
+    "title": "Portrait RAW Export Aspect Fix",
+    "summary": "Fixed horizontal stretching on portrait RAW exports at 6400px and full source resolution.",
+    "groups": [
+      {
+        "title": "Fixes",
+        "items": [
+          "6400px and source-size exports now preserve correct orientation for portrait RAW photos.",
+          "3200, 4800, 6400, source-size, and film-edge source-size exports all keep accurate proportions."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.4",
+    "date": "2026-10-31",
+    "title": "High-Res Tiled Export & Darkroom Motion",
+    "summary": "Fixed large RAW tiled exposure consistency, and added export progress, haptics, and structured settings.",
+    "groups": [
+      {
+        "title": "High-Resolution RAW Export",
+        "items": [
+          "6400px long-edge and full RAW source-size exports now complete reliably.",
+          "Resolved large-export artifacts, exposure shifts, and inter-tile color seams.",
+          "Source-size exports with film edges retain full photographic sharpness.",
+          "Save and share dialogs show real-time progress, pixel dimensions, and estimated file size."
+        ]
+      },
+      {
+        "title": "Motion & Haptics",
+        "items": [
+          "Added consistent subtle haptic feedback across sliders, film pickers, and key actions.",
+          "Polished transitions for bottom navigation, canvas states, press-to-compare, and export completion.",
+          "Live parameter dragging stays responsive without extra latency or ghosting."
+        ]
+      },
+      {
+        "title": "Settings",
+        "items": [
+          "Redesigned Settings with a pinned top bar and independently scrolling detail views.",
+          "Main settings view shows clean category groups that open dedicated sub-pages.",
+          "Category pages expand smoothly from their entry point and collapse back on return."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.2",
+    "date": "2026-10-31",
+    "title": "Permanent Download Folders",
+    "summary": "Switched cloud mirrors to permanent shared folders so download URLs stay stable across releases.",
+    "groups": [
+      {
+        "title": "Downloads",
+        "items": [
+          "Updated Lanzou Cloud to a permanent shared folder (password: 23nt).",
+          "Kept Baidu Netdisk on a permanent shared folder.",
+          "Future releases no longer require changing download URLs."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.1",
+    "date": "2026-10-31",
+    "title": "Slide Film Pipeline Fix & Update Checker",
+    "summary": "Corrected reversal/slide film routing and added automatic startup update checks.",
+    "groups": [
+      {
+        "title": "Fixes",
+        "items": [
+          "Fixed Kodachrome 64, Velvia, Provia, and Ektachrome being routed through the color-negative print path.",
+          "Reversal stocks now use direct scan, bypassing negative mask and print paper curves.",
+          "Automatically syncs direct-scan mode when switching between negative and slide stocks.",
+          "Film-edge lettering now updates automatically when switching film stocks."
+        ]
+      },
+      {
+        "title": "Updates",
+        "items": [
+          "Checks for new releases automatically on launch, with manual checking in Settings.",
+          "Provides Lanzou Cloud, Baidu Netdisk, and GitHub Release download options."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.2.0",
+    "date": "2026-10-30",
+    "title": "Single-Screen Darkroom Workflow",
+    "summary": "Brought the photo canvas, four control decks, and bottom navigation into one thumb-friendly screen.",
+    "groups": [
+      {
+        "title": "Editing & Preview",
+        "items": [
+          "Single-screen layout keeps the canvas, controls, and bottom bar visible together.",
+          "Organized parameters into four decks: Light, Texture, Film, and Edge.",
+          "Added pinch-to-zoom, double-tap zoom, and zoomed panning.",
+          "Added split before/after comparison and press-and-hold original preview.",
+          "When film edges are enabled, comparison renders an edgeless match with identical darkroom settings."
+        ]
+      },
+      {
+        "title": "Live Preview & Performance",
+        "items": [
+          "Dragging exposure or color filters uses a real-engine 800px fast path.",
+          "Automatically refines to a 1600px preview on release.",
+          "Added a built-in Zhaoye benchmark and live-preview recommendation.",
+          "Scored 45/100 on MIX FOLD; recommends turning off live drag preview on slower GPUs."
+        ]
+      },
+      {
+        "title": "Export",
+        "items": [
+          "Supports 3200, 4800, 6400, and full RAW source-size output.",
+          "Release builds are signed with APK Signature Scheme v2 and v3."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-10-29",
+    "title": "Direct Gallery Photo Picker",
+    "summary": "Pick JPEGs straight from the system photo gallery while keeping the file picker for RAW.",
+    "groups": [
+      {
+        "title": "Import",
+        "items": [
+          "Uses the system Photo Picker on Android 13 and above.",
+          "Falls back to system gallery ACTION_PICK on devices without Play Services.",
+          "RAW file browser opens in the Pictures root directory by default.",
+          "Added a secondary “Pick RAW or other files” shortcut on the empty canvas."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-10-29",
+    "title": "Initial Public Release",
+    "summary": "Complete spectral film darkroom pipeline from scene exposure to paper print and scan.",
+    "groups": [
+      {
+        "title": "Core Capabilities",
+        "items": [
+          "28 measured film and print paper profiles.",
+          "Film edges, camera RAW import, and four export resolution tiers.",
+          "Native Android Vulkan port of the SpectraFilm spectral darkroom engine."
+        ]
+      }
+    ]
+  }
+]

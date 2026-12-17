@@ -53,10 +53,17 @@ section[id] { scroll-margin-top: 90px; }
 .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: .08em; }
 .brand img { width: 34px; height: 34px; border-radius: 10px; }
 .brand b { color: var(--faint); font-size: 11px; letter-spacing: .16em; }
-.nav nav { display: flex; gap: 24px; color: var(--faint); font-size: 13px; }
+.nav-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+.nav nav { display: flex; gap: 22px; color: var(--faint); font-size: 13px; }
 .nav nav a {
   position: relative;
   padding-block: 8px;
+  white-space: nowrap;
   transition: color .2s ease;
 }
 .nav nav a::after {
@@ -75,6 +82,44 @@ section[id] { scroll-margin-top: 90px; }
 .nav nav a.is-active { color: var(--amber); }
 .nav nav a:hover::after,
 .nav nav a.is-active::after { transform: scaleX(1); }
+.lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 11px;
+  border: 1px solid rgba(230,180,95,.34);
+  border-radius: 999px;
+  background: rgba(21,17,14,.86);
+  color: var(--bone);
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: .04em;
+  cursor: pointer;
+  transition: border-color .2s ease, background-color .2s ease, color .2s ease, transform .18s ease;
+}
+.lang-toggle:hover {
+  border-color: var(--amber);
+  background: rgba(230,180,95,.14);
+  color: #fff6e6;
+}
+.lang-toggle:active { transform: scale(.97); }
+.lang-toggle .lang-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--amber);
+  flex-shrink: 0;
+}
+.lang-toggle .lang-label {
+  color: var(--faint);
+  font-size: 11px;
+}
+.lang-toggle b {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
 
 .hero {
   display: grid;
@@ -1385,15 +1430,21 @@ footer button:hover { color: var(--amber); }
 
 @media (max-width: 600px) {
   .brand span { display: none; }
+  .nav-right {
+    gap: 8px;
+    max-width: calc(100% - 46px);
+  }
   .nav nav {
     gap: 8px;
-    max-width: calc(100% - 50px);
+    max-width: 100%;
     overflow-x: auto;
     font-size: 11px;
     scrollbar-width: none;
     white-space: nowrap;
   }
   .nav nav::-webkit-scrollbar { display: none; }
+  .lang-toggle { padding: 5px 9px; gap: 5px; }
+  .lang-toggle .lang-label { display: none; }
   .gallery-section { padding-block: 56px; }
   .gallery-grid {
     display: flex;

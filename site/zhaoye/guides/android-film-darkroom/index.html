@@ -20,7 +20,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="../../styles.css?v=20261211-1">
+  <link rel="stylesheet" href="../../styles.css?v=20261217-3">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -53,153 +53,164 @@
 <body class="guide-page">
   <header class="nav shell">
     <div class="guide-nav-left">
-      <a class="guide-back" href="/" aria-label="返回照夜官网">← 返回官网</a>
-      <a class="brand" href="/" aria-label="照夜首页">
+      <a class="guide-back" href="/" aria-label="返回照夜官网" data-i18n="g_back" data-i18n-aria="g_back_aria">← 返回官网</a>
+      <a class="brand" href="/" aria-label="照夜首页" data-i18n-aria="g_brand_aria">
         <img src="/favicon-192.png" alt="">
-        <span>照夜 <b>ZHAOYE</b></span>
+        <span data-i18n-html="g_brand">照夜 <b>ZHAOYE</b></span>
       </a>
     </div>
-    <nav>
-      <a href="/#gallery">样片</a>
-      <a href="/#changes">更新</a>
-      <a href="/#download">下载</a>
-      <a href="https://github.com/Shawn-SU-1/zhaoye" rel="noreferrer">GitHub</a>
-    </nav>
+    <div class="nav-right">
+      <nav>
+        <a href="/#gallery" data-i18n="g_nav_gallery">样片</a>
+        <a href="/#changes" data-i18n="g_nav_changes">更新</a>
+        <a href="/#download" data-i18n="g_nav_download">下载</a>
+        <a href="https://github.com/Shawn-SU-1/zhaoye" rel="noreferrer">GitHub</a>
+      </nav>
+      <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Switch to English">
+        <svg class="lang-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/>
+          <path d="M2.8 12h18.4"/>
+          <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19"/>
+        </svg>
+        <span class="lang-label">Language</span>
+        <b id="lang-code">EN</b>
+      </button>
+    </div>
   </header>
 
   <main class="guide-main shell">
     <header class="guide-hero">
       <p class="eyebrow">ANDROID FILM DARKROOM</p>
-      <h1>安卓手机上的胶片暗房：<br>从 RAW 到片边成片</h1>
-      <p>照夜不是给照片套一层预设。它把胶片响应、显影、相纸和扫描片边放进 Android 手机本地，让原片重新走完一次冲印流程。</p>
+      <h1 data-i18n-html="g_hero_title">安卓手机上的胶片暗房：<br>从 RAW 到片边成片</h1>
+      <p data-i18n="g_hero_lede">照夜不是给照片套一层预设。它把胶片响应、显影、相纸和扫描片边放进 Android 手机本地，让原片重新走完一次冲印流程。</p>
     </header>
 
     <section id="quickstart" class="guide-quickstart" aria-labelledby="quickstart-title">
       <div class="guide-quickstart-head">
         <div>
           <p class="eyebrow">QUICK START</p>
-          <h2 id="quickstart-title">四步开始第一次冲印</h2>
+          <h2 id="quickstart-title" data-i18n="g_qs_title">四步开始第一次冲印</h2>
         </div>
-        <p>原片只读，所有参数和片边效果都只在成片里生效，不会覆盖手机中的原始文件。</p>
+        <p data-i18n="g_qs_sub">原片只读，所有参数和片边效果都只在成片里生效，不会覆盖手机中的原始文件。</p>
       </div>
       <div class="guide-screens">
-        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a723683c996fa1b69bb586fab5aadc03.jpg" aria-label="放大查看：打开照片或 RAW">
+        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a723683c996fa1b69bb586fab5aadc03.jpg" aria-label="放大查看：打开照片或 RAW" data-i18n-aria="g_s1_aria">
           <span class="guide-screen-media">
             <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a723683c996fa1b69bb586fab5aadc03.jpg" alt="照夜空状态和从相册选片按钮" loading="lazy" decoding="async">
-            <span class="shot-tip" style="left:58%;top:18%" data-arrow="↓">从相册导入照片</span>
-            <span class="shot-tip" style="left:58%;top:39%" data-arrow="↓">也可以选 RAW</span>
+            <span class="shot-tip" style="left:58%;top:18%" data-arrow="↓" data-i18n="g_s1_t1">从相册导入照片</span>
+            <span class="shot-tip" style="left:58%;top:39%" data-arrow="↓" data-i18n="g_s1_t2">也可以选 RAW</span>
             <i class="shot-hotspot" style="left:50%;top:33.5%"></i>
             <i class="shot-hotspot" style="left:50%;top:42%"></i>
           </span>
-          <span><b>01</b> 打开照片或 RAW</span>
-          <small>主页点击“打开”，从相册选择 JPEG/HEIF，或选择文件导入相机 RAW。</small>
+          <span data-i18n-html="g_s1_title"><b>01</b> 打开照片或 RAW</span>
+          <small data-i18n="g_s1_desc">主页点击“打开”，从相册选择 JPEG/HEIF，或选择文件导入相机 RAW。</small>
         </button>
-        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d25623a5f2b85aff9bf698028ab63eb5.jpg" aria-label="放大查看：选择胶片与相纸">
+        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d25623a5f2b85aff9bf698028ab63eb5.jpg" aria-label="放大查看：选择胶片与相纸" data-i18n-aria="g_s2_aria">
           <span class="guide-screen-media">
             <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d25623a5f2b85aff9bf698028ab63eb5.jpg" alt="照夜胶片和相纸选择界面" loading="lazy" decoding="async">
-            <span class="shot-tip" style="left:65%;top:33%" data-arrow="↓">先切到胶片</span>
-            <span class="shot-tip" style="left:60%;top:52%" data-arrow="↓">选择胶片与相纸</span>
+            <span class="shot-tip" style="left:65%;top:33%" data-arrow="↓" data-i18n="g_s2_t1">先切到胶片</span>
+            <span class="shot-tip" style="left:60%;top:52%" data-arrow="↓" data-i18n="g_s2_t2">选择胶片与相纸</span>
             <i class="shot-hotspot" style="left:60%;top:42.5%"></i>
             <i class="shot-hotspot" style="left:31%;top:52%"></i>
             <i class="shot-hotspot" style="left:74%;top:52%"></i>
           </span>
-          <span><b>02</b> 选择胶片与相纸</span>
-          <small>在“胶片”页选择胶片型号和相纸。更换胶片时，推荐相纸与片边文字会同步更新。</small>
+          <span data-i18n-html="g_s2_title"><b>02</b> 选择胶片与相纸</span>
+          <small data-i18n="g_s2_desc">在“胶片”页选择胶片型号和相纸。更换胶片时，推荐相纸与片边文字会同步更新。</small>
         </button>
-        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7f7bf5031c03569edad9ee1d969f6c25.jpg" aria-label="放大查看：设置片门与片边">
+        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7f7bf5031c03569edad9ee1d969f6c25.jpg" aria-label="放大查看：设置片门与片边" data-i18n-aria="g_s3_aria">
           <span class="guide-screen-media">
             <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7f7bf5031c03569edad9ee1d969f6c25.jpg" alt="照夜画幅和片门设置界面" loading="lazy" decoding="async">
-            <span class="shot-tip" style="left:66%;top:31%" data-arrow="↓">切到片边</span>
-            <span class="shot-tip" style="left:58%;top:53%" data-arrow="↓">选画幅与片门</span>
+            <span class="shot-tip" style="left:66%;top:31%" data-arrow="↓" data-i18n="g_s3_t1">切到片边</span>
+            <span class="shot-tip" style="left:58%;top:53%" data-arrow="↓" data-i18n="g_s3_t2">选画幅与片门</span>
             <i class="shot-hotspot" style="left:85%;top:42.5%"></i>
             <i class="shot-hotspot" style="left:68%;top:56%"></i>
             <i class="shot-hotspot" style="left:31%;top:61%"></i>
           </span>
-          <span><b>03</b> 设置片门与片边</span>
-          <small>选择画幅、片门和齿孔。预览会立即显示最终比例，片边文字和日期保持在照片上方。</small>
+          <span data-i18n-html="g_s3_title"><b>03</b> 设置片门与片边</span>
+          <small data-i18n="g_s3_desc">选择画幅、片门和齿孔。预览会立即显示最终比例，片边文字和日期保持在照片上方。</small>
         </button>
-        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/c347c9906742646083a9dc6765b4e8cb.jpg" aria-label="放大查看：调整质感与导出">
+        <button class="guide-screen" type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/c347c9906742646083a9dc6765b4e8cb.jpg" aria-label="放大查看：调整质感与导出" data-i18n-aria="g_s4_aria">
           <span class="guide-screen-media">
             <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/c347c9906742646083a9dc6765b4e8cb.jpg" alt="照夜颗粒和光晕参数界面" loading="lazy" decoding="async">
-            <span class="shot-tip" style="left:61%;top:30%" data-arrow="↓">切到质感</span>
-            <span class="shot-tip" style="left:62%;top:48%" data-arrow="↓">拖动颗粒</span>
-            <span class="shot-tip" style="left:62%;top:61%" data-arrow="↓">拖动光晕</span>
+            <span class="shot-tip" style="left:61%;top:30%" data-arrow="↓" data-i18n="g_s4_t1">切到质感</span>
+            <span class="shot-tip" style="left:62%;top:48%" data-arrow="↓" data-i18n="g_s4_t2">拖动颗粒</span>
+            <span class="shot-tip" style="left:62%;top:61%" data-arrow="↓" data-i18n="g_s4_t3">拖动光晕</span>
             <i class="shot-hotspot" style="left:38%;top:42.5%"></i>
             <i class="shot-hotspot" style="left:50%;top:51%"></i>
             <i class="shot-hotspot" style="left:50%;top:57%"></i>
           </span>
-          <span><b>04</b> 调整质感与导出</span>
-          <small>用“光影”和“质感”微调曝光、颗粒与光晕，最后选择尺寸并保存到相册。</small>
+          <span data-i18n-html="g_s4_title"><b>04</b> 调整质感与导出</span>
+          <small data-i18n="g_s4_desc">用“光影”和“质感”微调曝光、颗粒与光晕，最后选择尺寸并保存到相册。</small>
         </button>
       </div>
     </section>
 
     <div class="guide-layout">
       <article class="guide-article">
-        <h2 id="difference">胶片暗房和普通滤镜有什么区别？</h2>
-        <p>普通滤镜通常直接在已经完成的 RGB 图片上调整颜色。照夜处理 RAW 时，会先经过线性光谱输入、胶片层响应和负片显影，再通过相纸曲线形成最终影像。曝光、胶片型号和相纸会共同影响高光、阴影、颗粒与颜色，而不是由一个 LUT 一次性决定。</p>
+        <h2 id="difference" data-i18n="g_h_diff">胶片暗房和普通滤镜有什么区别？</h2>
+        <p data-i18n="g_p_diff">普通滤镜通常直接在已经完成的 RGB 图片上调整颜色。照夜处理 RAW 时，会先经过线性光谱输入、胶片层响应和负片显影，再通过相纸曲线形成最终影像。曝光、胶片型号和相纸会共同影响高光、阴影、颗粒与颜色，而不是由一个 LUT 一次性决定。</p>
 
         <figure class="guide-figure">
           <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/031a0d730cb34bd0f26c69a34df34408.jpg" alt="照夜处理后的九寨沟翡翠色湖泊" loading="lazy" decoding="async">
-          <figcaption>由照夜 App 处理的九寨沟样片</figcaption>
+          <figcaption data-i18n="g_fig_cap">由照夜 App 处理的九寨沟样片</figcaption>
         </figure>
 
-        <h2 id="formats">照夜能处理哪些照片？</h2>
-        <p>照夜支持 JPEG、PNG、HEIF 以及 LibRaw 能解码的相机 RAW，包括索尼 ARW、尼康 NEF、佳能 CR2/CR3、DNG、富士 RAF、奥林巴斯 ORF 和松下 RW2 等。RAW 可以在手机本地按片源尺寸冲印，普通图片也可以使用同一套胶片与相纸配置。</p>
-        <p>导出提供 3200、4800、6400 和 RAW 片源尺寸。高像素导出会根据设备显存自动采用重叠分片处理，片边开启时仍保留照片分辨率与真实片门比例。</p>
+        <h2 id="formats" data-i18n="g_h_fmt">照夜能处理哪些照片？</h2>
+        <p data-i18n="g_p_fmt1">照夜支持 JPEG、PNG、HEIF 以及 LibRaw 能解码的相机 RAW，包括索尼 ARW、尼康 NEF、佳能 CR2/CR3、DNG、富士 RAF、奥林巴斯 ORF 和松下 RW2 等。RAW 可以在手机本地按片源尺寸冲印，普通图片也可以使用同一套胶片与相纸配置。</p>
+        <p data-i18n="g_p_fmt2">导出提供 3200、4800、6400 和 RAW 片源尺寸。高像素导出会根据设备显存自动采用重叠分片处理，片边开启时仍保留照片分辨率与真实片门比例。</p>
 
-        <h2 id="workflow">手机上的完整冲印流程</h2>
+        <h2 id="workflow" data-i18n="g_h_wf">手机上的完整冲印流程</h2>
         <ol>
-          <li>从相册或文件选择器导入 JPEG、HEIF 或相机 RAW。</li>
-          <li>选择胶片、相纸、曝光和色彩滤镜。</li>
-          <li>通过实时预览查看调整，长按或分割线对比原图。</li>
-          <li>选择画幅、片门、片边型号、日期和扫描纹理。</li>
-          <li>指定长边尺寸，保存到相册或分享成片。</li>
+          <li data-i18n="g_wf_1">从相册或文件选择器导入 JPEG、HEIF 或相机 RAW。</li>
+          <li data-i18n="g_wf_2">选择胶片、相纸、曝光和色彩滤镜。</li>
+          <li data-i18n="g_wf_3">通过实时预览查看调整，长按或分割线对比原图。</li>
+          <li data-i18n="g_wf_4">选择画幅、片门、片边型号、日期和扫描纹理。</li>
+          <li data-i18n="g_wf_5">指定长边尺寸，保存到相册或分享成片。</li>
         </ol>
 
-        <h2 id="devices">哪些 Android 手机可以使用？</h2>
-        <p>设备需要 Android 8.0 以上、arm64-v8a 架构，并支持 Vulkan 1.1。光谱与胶片计算在手机的 GPU 本地完成，原片不会上传到服务器。骁龙 8 系列设备可以流畅进行实时预览；较旧的 GPU 会给出实时预览建议，也可以先完成调整再冲印。</p>
+        <h2 id="devices" data-i18n="g_h_dev">哪些 Android 手机可以使用？</h2>
+        <p data-i18n="g_p_dev">设备需要 Android 8.0 以上、arm64-v8a 架构，并支持 Vulkan 1.1。光谱与胶片计算在手机的 GPU 本地完成，原片不会上传到服务器。骁龙 8 系列设备可以流畅进行实时预览；较旧的 GPU 会给出实时预览建议，也可以先完成调整再冲印。</p>
 
-        <h2 id="faq">常见问题</h2>
+        <h2 id="faq" data-i18n="g_h_faq">常见问题</h2>
         <div class="guide-faq">
           <details>
-            <summary>照夜需要联网吗？</summary>
-            <p>冲印、预览和导出都在本机完成。联网只用于检查版本更新和打开下载页面。</p>
+            <summary data-i18n="g_faq_q1">照夜需要联网吗？</summary>
+            <p data-i18n="g_faq_a1">冲印、预览和导出都在本机完成。联网只用于检查版本更新和打开下载页面。</p>
           </details>
           <details>
-            <summary>手机 RAW 能直接编辑吗？</summary>
-            <p>可以。照夜通过 LibRaw 解码 RAW，并在本地执行光谱冲印和大尺寸导出。</p>
+            <summary data-i18n="g_faq_q2">手机 RAW 能直接编辑吗？</summary>
+            <p data-i18n="g_faq_a2">可以。照夜通过 LibRaw 解码 RAW，并在本地执行光谱冲印和大尺寸导出。</p>
           </details>
           <details>
-            <summary>可以生成胶片片边吗？</summary>
-            <p>可以。片边会按照所选画幅、片门和胶片型号生成，文字与日期保持在照片上方，不会被成片覆盖。</p>
+            <summary data-i18n="g_faq_q3">可以生成胶片片边吗？</summary>
+            <p data-i18n="g_faq_a3">可以。片边会按照所选画幅、片门和胶片型号生成，文字与日期保持在照片上方，不会被成片覆盖。</p>
           </details>
         </div>
 
         <div class="guide-actions">
-          <a class="button primary" href="/#download">下载照夜</a>
-          <a class="button quiet" href="/#gallery">查看全部样片</a>
+          <a class="button primary" href="/#download" data-i18n="g_cta_dl">下载照夜</a>
+          <a class="button quiet" href="/#gallery" data-i18n="g_cta_gal">查看全部样片</a>
         </div>
       </article>
 
       <aside class="guide-aside">
-        <p class="eyebrow">快速信息</p>
+        <p class="eyebrow" data-i18n="g_aside_eyebrow">快速信息</p>
         <dl>
-          <div><dt>平台</dt><dd>Android 8.0+</dd></div>
-          <div><dt>架构</dt><dd>arm64-v8a</dd></div>
-          <div><dt>图形接口</dt><dd>Vulkan 1.1</dd></div>
-          <div><dt>处理方式</dt><dd>手机本地冲印</dd></div>
-          <div><dt>当前版本</dt><dd id="guide-version">0.2.5</dd></div>
+          <div><dt data-i18n="g_dt_platform">平台</dt><dd>Android 8.0+</dd></div>
+          <div><dt data-i18n="g_dt_arch">架构</dt><dd>arm64-v8a</dd></div>
+          <div><dt data-i18n="g_dt_gpu">图形接口</dt><dd>Vulkan 1.1</dd></div>
+          <div><dt data-i18n="g_dt_mode">处理方式</dt><dd data-i18n="g_dd_mode">手机本地冲印</dd></div>
+          <div><dt data-i18n="g_dt_ver">当前版本</dt><dd id="guide-version">0.2.6.1</dd></div>
         </dl>
-        <a href="https://github.com/Shawn-SU-1/zhaoye/releases/latest" rel="noreferrer">查看 GitHub Release ↗</a>
-        <nav class="guide-toc" aria-label="使用说明目录">
-          <p class="eyebrow">使用说明</p>
-          <a href="#quickstart">四步上手</a>
-          <a href="#difference">暗房与滤镜区别</a>
-          <a href="#formats">支持的照片</a>
-          <a href="#workflow">完整冲印流程</a>
-          <a href="#devices">设备要求</a>
-          <a href="#faq">常见问题</a>
+        <a href="https://github.com/Shawn-SU-1/zhaoye/releases/latest" rel="noreferrer" data-i18n="g_gh_link">查看 GitHub Release ↗</a>
+        <nav class="guide-toc" aria-label="使用说明目录" data-i18n-aria="g_toc_aria">
+          <p class="eyebrow" data-i18n="g_toc_title">使用说明</p>
+          <a href="#quickstart" data-i18n="g_toc_1">四步上手</a>
+          <a href="#difference" data-i18n="g_toc_2">暗房与滤镜区别</a>
+          <a href="#formats" data-i18n="g_toc_3">支持的照片</a>
+          <a href="#workflow" data-i18n="g_toc_4">完整冲印流程</a>
+          <a href="#devices" data-i18n="g_toc_5">设备要求</a>
+          <a href="#faq" data-i18n="g_toc_6">常见问题</a>
         </nav>
       </aside>
     </div>
@@ -207,19 +218,19 @@
 
   <footer class="shell">
     <span>照夜 ZHAOYE · 夢島千尋 / Shawn</span>
-    <a href="/">返回官网</a>
+    <a href="/" data-i18n="g_footer_back">返回官网</a>
     <span>GPL-3.0-or-later</span>
   </footer>
-  <div id="photo-lightbox" class="photo-lightbox" role="dialog" aria-modal="true" aria-label="使用说明截图大图" hidden>
-    <button class="lightbox-close" type="button" aria-label="关闭">×</button>
-    <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张截图">←</button>
-    <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张截图">→</button>
+  <div id="photo-lightbox" class="photo-lightbox" role="dialog" aria-modal="true" aria-label="使用说明截图大图" data-i18n-aria="g_lb_aria" hidden>
+    <button class="lightbox-close" type="button" aria-label="关闭" data-i18n-aria="g_lb_close">×</button>
+    <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张截图" data-i18n-aria="g_lb_prev">←</button>
+    <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张截图" data-i18n-aria="g_lb_next">→</button>
     <img id="lightbox-image" alt="">
     <div class="lightbox-caption">
       <span id="lightbox-index">01 / 04</span>
       <b id="lightbox-name"></b>
     </div>
   </div>
-  <script src="guide.js?v=20261211-1"></script>
+  <script src="guide.js?v=20261217-3"></script>
 </body>
 </html>

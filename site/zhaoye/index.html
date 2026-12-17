@@ -29,7 +29,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261217-2">
+  <link rel="stylesheet" href="styles.css?v=20261217-3">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -82,17 +82,28 @@
 </head>
 <body>
   <header class="nav shell">
-    <a class="brand" href="./" aria-label="照夜首页">
+    <a class="brand" href="./" aria-label="照夜首页" data-i18n-aria="brand_aria">
       <img src="assets/app-icon.png" alt="">
-      <span>照夜 <b>ZHAOYE</b></span>
+      <span data-i18n-html="brand_name">照夜 <b>ZHAOYE</b></span>
     </a>
-    <nav>
-      <a href="#gallery">影像</a>
-      <a href="#visitors">足迹</a>
-      <a href="#download">下载</a>
-      <a href="#changes">历史更新</a>
-      <a href="#about">关于</a>
-    </nav>
+    <div class="nav-right">
+      <nav>
+        <a href="#gallery" data-i18n="nav_gallery">影像</a>
+        <a href="#visitors" data-i18n="nav_visitors">足迹</a>
+        <a href="#download" data-i18n="nav_download">下载</a>
+        <a href="#changes" data-i18n="nav_changes">历史更新</a>
+        <a href="#about" data-i18n="nav_about">关于</a>
+      </nav>
+      <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Switch to English">
+        <svg class="lang-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/>
+          <path d="M2.8 12h18.4"/>
+          <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19"/>
+        </svg>
+        <span class="lang-label">Language</span>
+        <b id="lang-code">EN</b>
+      </button>
+    </div>
   </header>
 
   <main>
@@ -129,15 +140,15 @@
           <small>ZHAOYE</small>
         </div>
         <p class="eyebrow">ANDROID SPECTRAL DARKROOM</p>
-        <h1 class="hero-title">不是滤镜，<br><em>是冲印。</em></h1>
-        <p class="lede">
+        <h1 class="hero-title" data-i18n-html="hero_title">不是滤镜，<br><em>是冲印。</em></h1>
+        <p class="lede" data-i18n="hero_lede">
           照夜把真实的胶片响应、显影与相纸曲线搬进手机。
           同一张照片，沿光谱一路曝光、显影、扫描，而不是盖一层预设颜色。
         </p>
         <div class="hero-actions">
-          <a class="button primary" href="#download">下载 Android 版</a>
-          <a class="button quiet" href="https://github.com/Shawn-SU-1/zhaoye" rel="noreferrer">查看源码</a>
-          <a class="button quiet" href="/guides/android-film-darkroom/">使用说明</a>
+          <a class="button primary" href="#download" data-i18n="hero_download">下载 Android 版</a>
+          <a class="button quiet" href="https://github.com/Shawn-SU-1/zhaoye" rel="noreferrer" data-i18n="hero_source">查看源码</a>
+          <a class="button quiet" href="/guides/android-film-darkroom/" data-i18n="hero_guide">使用说明</a>
         </div>
         <div class="meta-line">
           <span id="version-badge">v0.2.6.1</span>
@@ -148,7 +159,7 @@
       </div>
       <div class="hero-visual">
         <div class="device">
-          <img src="assets/screenshot.jpg" alt="照夜单屏暗房界面">
+          <img src="assets/screenshot.jpg" alt="照夜单屏暗房界面" data-i18n-alt="hero_screenshot_alt">
         </div>
         <div class="film-label">KODAK KODACHROME 64 · DIRECT SCAN</div>
       </div>
@@ -158,9 +169,9 @@
       <div class="section-head gallery-head">
         <div>
           <p class="eyebrow">PHOTOGRAPHS · FIELD NOTES</p>
-          <h2>沿着冬天，<br>去看山河。</h2>
+          <h2 data-i18n-html="gallery_title">沿着冬天，<br>去看山河。</h2>
         </div>
-        <p>前六帧是日本的海岸、雪原与夜色，后五帧是九寨沟的彩池与雪水。所有照片均由照夜 App 冲印处理，原片只读。</p>
+        <p data-i18n="gallery_intro">前六帧是日本的海岸、雪原与夜色，后五帧是九寨沟的彩池与雪水。所有照片均由照夜 App 冲印处理，原片只读。</p>
       </div>
       <div class="gallery-layout">
         <div class="gallery-main">
@@ -171,14 +182,14 @@
             </div>
             <i class="gallery-progress"><span id="gallery-progress"></span></i>
             <div class="gallery-buttons">
-              <button id="gallery-prev" type="button" aria-label="上一张照片">
+              <button id="gallery-prev" type="button" aria-label="上一张照片" data-i18n-aria="gallery_prev_aria" data-i18n-html="gallery_prev_btn">
                 <span aria-hidden="true">←</span> 上一张
               </button>
               <button id="gallery-play" type="button" aria-label="暂停自动播放" aria-pressed="true">
                 <span id="gallery-play-icon" aria-hidden="true">Ⅱ</span>
                 <b id="gallery-play-label">暂停播放</b>
               </button>
-              <button id="gallery-next" type="button" aria-label="下一张照片">
+              <button id="gallery-next" type="button" aria-label="下一张照片" data-i18n-aria="gallery_next_aria" data-i18n-html="gallery_next_btn">
                 下一张 <span aria-hidden="true">→</span>
               </button>
             </div>
@@ -186,81 +197,81 @@
           <div class="gallery-grid">
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/0e3d41a50d75f4ae4836c3f131570659.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/0e3d41a50d75f4ae4836c3f131570659.jpg" alt="冬日海岸铁路" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/0e3d41a50d75f4ae4836c3f131570659.jpg" alt="冬日海岸铁路" data-i18n-alt="photo_01_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>01</span>冬日海岸<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_01_cap"><span>01</span>冬日海岸<em>日本</em></figcaption>
             </figure>
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4d706a786484b71d55e93bc6aab0d02e.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4d706a786484b71d55e93bc6aab0d02e.jpg" alt="雪原公路" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4d706a786484b71d55e93bc6aab0d02e.jpg" alt="雪原公路" data-i18n-alt="photo_02_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>02</span>雪原之上<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_02_cap"><span>02</span>雪原之上<em>日本</em></figcaption>
             </figure>
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7a512f96c36ece5e28bcdfd2f0914948.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7a512f96c36ece5e28bcdfd2f0914948.jpg" alt="东京城市夜景" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/7a512f96c36ece5e28bcdfd2f0914948.jpg" alt="东京城市夜景" data-i18n-alt="photo_03_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>03</span>城市入夜<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_03_cap"><span>03</span>城市入夜<em>日本</em></figcaption>
             </figure>
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/80668023f0367ea194d72bb52db6618a.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/80668023f0367ea194d72bb52db6618a.jpg" alt="雪山与冰河" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/80668023f0367ea194d72bb52db6618a.jpg" alt="雪山与冰河" data-i18n-alt="photo_04_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>04</span>冰河切面<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_04_cap"><span>04</span>冰河切面<em>日本</em></figcaption>
             </figure>
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/bb24f2c8ebb71897b13da076ac7491f7.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/bb24f2c8ebb71897b13da076ac7491f7.jpg" alt="东京塔夜景" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/bb24f2c8ebb71897b13da076ac7491f7.jpg" alt="东京塔夜景" data-i18n-alt="photo_05_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>05</span>东京灯火<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_05_cap"><span>05</span>东京灯火<em>日本</em></figcaption>
             </figure>
             <figure data-series="japan">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d972ff0fe7976a5249550d167d0b1ef0.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d972ff0fe7976a5249550d167d0b1ef0.jpg" alt="富士山与五重塔" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/d972ff0fe7976a5249550d167d0b1ef0.jpg" alt="富士山与五重塔" data-i18n-alt="photo_06_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>06</span>富士暮色<em>日本</em></figcaption>
+              <figcaption data-i18n-html="photo_06_cap"><span>06</span>富士暮色<em>日本</em></figcaption>
             </figure>
             <figure data-series="jiuzhaigou">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/031a0d730cb34bd0f26c69a34df34408.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/031a0d730cb34bd0f26c69a34df34408.jpg" alt="翡翠色湖泊与秋日森林" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/031a0d730cb34bd0f26c69a34df34408.jpg" alt="翡翠色湖泊与秋日森林" data-i18n-alt="photo_07_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>07</span>翡翠海子<em>九寨沟</em></figcaption>
+              <figcaption data-i18n-html="photo_07_cap"><span>07</span>翡翠海子<em>九寨沟</em></figcaption>
             </figure>
             <figure data-series="jiuzhaigou">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4672919cfeb5540bc2773eaec194356a.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4672919cfeb5540bc2773eaec194356a.jpg" alt="冬季雪水穿过森林" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/4672919cfeb5540bc2773eaec194356a.jpg" alt="冬季雪水穿过森林" data-i18n-alt="photo_08_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>08</span>雪水穿林<em>九寨沟</em></figcaption>
+              <figcaption data-i18n-html="photo_08_cap"><span>08</span>雪水穿林<em>九寨沟</em></figcaption>
             </figure>
             <figure data-series="jiuzhaigou">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/71b0bfb2e49ffa8ec95332f77ddcd96a.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/71b0bfb2e49ffa8ec95332f77ddcd96a.jpg" alt="群山与阳光下的湖面" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/71b0bfb2e49ffa8ec95332f77ddcd96a.jpg" alt="群山与阳光下的湖面" data-i18n-alt="photo_09_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>09</span>群山映湖<em>九寨沟</em></figcaption>
+              <figcaption data-i18n-html="photo_09_cap"><span>09</span>群山映湖<em>九寨沟</em></figcaption>
             </figure>
             <figure data-series="jiuzhaigou">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a8fb7be42e872f2de0e9de10c440f684.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a8fb7be42e872f2de0e9de10c440f684.jpg" alt="冬日森林中的蓝色溪流" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/a8fb7be42e872f2de0e9de10c440f684.jpg" alt="冬日森林中的蓝色溪流" data-i18n-alt="photo_10_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>10</span>林间蓝流<em>九寨沟</em></figcaption>
+              <figcaption data-i18n-html="photo_10_cap"><span>10</span>林间蓝流<em>九寨沟</em></figcaption>
             </figure>
             <figure data-series="jiuzhaigou">
               <button type="button" data-full="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/f410b9d9e870cf51cba4da58d812938f.jpg">
-                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/f410b9d9e870cf51cba4da58d812938f.jpg" alt="清澈湖水中露出的岩石" loading="lazy" decoding="async">
+                <img src="https://pub-861b9af8d24447979ff0d1f294ffdbcf.r2.dev/f410b9d9e870cf51cba4da58d812938f.jpg" alt="清澈湖水中露出的岩石" data-i18n-alt="photo_11_alt" loading="lazy" decoding="async">
               </button>
-              <figcaption><span>11</span>澄澈之眼<em>九寨沟</em></figcaption>
+              <figcaption data-i18n-html="photo_11_cap"><span>11</span>澄澈之眼<em>九寨沟</em></figcaption>
             </figure>
           </div>
         </div>
         <article class="gallery-end">
           <p class="eyebrow">ZHAOYE PRINT</p>
-          <h3>不是套一层颜色，<br>而是重新走完一次冲印。</h3>
-          <a href="#download">下载照夜 <span>↗</span></a>
+          <h3 data-i18n-html="gallery_end_title">不是套一层颜色，<br>而是重新走完一次冲印。</h3>
+          <a href="#download" data-i18n-html="gallery_end_cta">下载照夜 <span>↗</span></a>
         </article>
       </div>
       <a class="gallery-next-section" href="#visitors">
-        <span>继续向下 · VISITORS</span>
-        <b>有人来过，光就留下了。</b>
+        <span data-i18n="gallery_next_eyebrow">继续向下 · VISITORS</span>
+        <b data-i18n="gallery_next_text">有人来过，光就留下了。</b>
         <i>↓</i>
       </a>
     </section>
@@ -268,27 +279,27 @@
     <section id="visitors" class="visitor-section shell">
       <div class="section-head visitor-head">
         <p class="eyebrow">VISITORS</p>
-        <h2>有人来过，<br>光就留下了。</h2>
-        <p>只统计访问次数、独立访客和大致城市，不记录原始 IP，也不用于广告画像。</p>
+        <h2 data-i18n-html="visitors_title">有人来过，<br>光就留下了。</h2>
+        <p data-i18n="visitors_intro">只统计访问次数、独立访客和大致城市，不记录原始 IP，也不用于广告画像。</p>
       </div>
       <div class="visitor-stats" aria-live="polite">
-        <article><strong id="stat-views">—</strong><span>总浏览</span></article>
-        <article><strong id="stat-visitors">—</strong><span>访客数</span></article>
-        <article><strong id="stat-cities">—</strong><span>到访城市</span></article>
-        <article><strong id="stat-updated">—</strong><span>最近到访</span></article>
+        <article><strong id="stat-views">—</strong><span data-i18n="stat_views">总浏览</span></article>
+        <article><strong id="stat-visitors">—</strong><span data-i18n="stat_visitors">访客数</span></article>
+        <article><strong id="stat-cities">—</strong><span data-i18n="stat_cities">到访城市</span></article>
+        <article><strong id="stat-updated">—</strong><span data-i18n="stat_updated">最近到访</span></article>
       </div>
       <div class="visitor-map-card">
         <div class="map-title">
-          <h3>访客地图</h3>
-          <span>城市级粗粒度定位</span>
+          <h3 data-i18n="map_title">访客地图</h3>
+          <span data-i18n="map_subtitle">城市级粗粒度定位</span>
         </div>
         <div id="visitor-map" class="visitor-map">
-          <img src="assets/world-map.svg" alt="世界地图">
+          <img src="assets/world-map.svg" alt="世界地图" data-i18n-alt="map_alt">
           <div id="visitor-map-points" class="visitor-map-points"></div>
-          <p id="visitor-map-empty" class="visitor-map-empty">还没有访客数据</p>
+          <p id="visitor-map-empty" class="visitor-map-empty" data-i18n="map_empty">还没有访客数据</p>
         </div>
         <div id="visitor-places" class="visitor-places">
-          <span class="place-empty">等待第一位访客</span>
+          <span class="place-empty" data-i18n="places_empty">等待第一位访客</span>
         </div>
       </div>
     </section>
@@ -296,27 +307,27 @@
     <section id="download" class="download-section shell">
       <div class="section-head">
         <p class="eyebrow">DOWNLOAD</p>
-        <h2>选一条能打开的路</h2>
-        <p>蓝奏云、百度网盘和 GitHub 是同一个签名版本。下载后覆盖安装即可。</p>
+        <h2 data-i18n="download_title">选一条能打开的路</h2>
+        <p data-i18n="download_intro">蓝奏云、百度网盘和 GitHub 是同一个签名版本。下载后覆盖安装即可。</p>
       </div>
       <div class="download-grid">
         <article class="download-card featured">
-          <span class="tag">网盘</span>
-          <h3>蓝奏云</h3>
-          <p>固定文件夹分享，密码 <b id="lanzou-password">23nt</b>。</p>
-          <a class="button primary full" id="lanzou-link" href="https://wwbjy.lanzouv.com/b0hebl34b" rel="noreferrer">打开蓝奏云</a>
+          <span class="tag" data-i18n="dl_tag_cloud">网盘</span>
+          <h3 data-i18n="dl_lanzou_title">蓝奏云</h3>
+          <p><span data-i18n="dl_lanzou_desc">固定文件夹分享，密码 </span><b id="lanzou-password">23nt</b><span data-i18n="dl_period">。</span></p>
+          <a class="button primary full" id="lanzou-link" href="https://wwbjy.lanzouv.com/b0hebl34b" rel="noreferrer" data-i18n="dl_lanzou_cta">打开蓝奏云</a>
         </article>
         <article class="download-card">
-          <span class="tag">网盘</span>
-          <h3>百度网盘</h3>
-          <p>提取码 <b id="baidu-password">h1ec</b>，适合已有百度网盘客户端的用户。</p>
-          <a class="button quiet full" id="baidu-link" href="https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec" rel="noreferrer">打开百度网盘</a>
+          <span class="tag" data-i18n="dl_tag_cloud">网盘</span>
+          <h3 data-i18n="dl_baidu_title">百度网盘</h3>
+          <p><span data-i18n="dl_baidu_desc_pre">提取码 </span><b id="baidu-password">h1ec</b><span data-i18n="dl_baidu_desc_post">，适合已有百度网盘客户端的用户。</span></p>
+          <a class="button quiet full" id="baidu-link" href="https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec" rel="noreferrer" data-i18n="dl_baidu_cta">打开百度网盘</a>
         </article>
         <article class="download-card">
-          <span class="tag">国际线路</span>
+          <span class="tag" data-i18n="dl_tag_global">国际线路</span>
           <h3>GitHub APK</h3>
-          <p>GitHub 正式 Release 中的 arm64-v8a 安装包。</p>
-          <a class="button quiet full" id="github-release" href="https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.1/Zhaoye-0.2.6.1-arm64-v8a.apk" rel="noreferrer">下载 GitHub APK</a>
+          <p data-i18n="dl_github_desc">GitHub 正式 Release 中的 arm64-v8a 安装包。</p>
+          <a class="button quiet full" id="github-release" href="https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.1/Zhaoye-0.2.6.1-arm64-v8a.apk" rel="noreferrer" data-i18n="dl_github_cta">下载 GitHub APK</a>
         </article>
       </div>
 
@@ -325,7 +336,7 @@
           <span>APK SHA-256</span>
           <code id="sha256">f3322609fec8383190501bb2b1e933b909bc4241cb20413d5c619461bce63b7c</code>
         </div>
-        <button id="copy-hash" type="button">复制校验值</button>
+        <button id="copy-hash" type="button" data-i18n="copy_hash">复制校验值</button>
       </div>
     </section>
 
@@ -333,8 +344,8 @@
       <div class="changes-head">
         <div class="section-head">
           <p class="eyebrow">CHANGELOG ARCHIVE</p>
-          <h2>每一次冲印，<br>都留在时间线上。</h2>
-          <p>最新版本在最左边。手机可以左右滑动，桌面可用箭头翻阅。</p>
+          <h2 data-i18n-html="changes_title">每一次冲印，<br>都留在时间线上。</h2>
+          <p data-i18n="changes_intro">最新版本在最左边。手机可以左右滑动，桌面可用箭头翻阅。</p>
         </div>
         <div class="changes-tools">
           <a class="github-star-link" id="github-star" href="https://github.com/Shawn-SU-1/zhaoye" target="_blank" rel="noreferrer">
@@ -342,36 +353,36 @@
             <b>GitHub Star</b>
             <small id="star-count">5 Stars · 登录后点 Star</small>
           </a>
-          <div class="carousel-controls" aria-label="更新记录翻页">
-            <button id="changes-prev" type="button" aria-label="上一版">←</button>
+          <div class="carousel-controls" aria-label="更新记录翻页" data-i18n-aria="changes_controls_aria">
+            <button id="changes-prev" type="button" aria-label="上一版" data-i18n-aria="changes_prev_aria">←</button>
             <span id="changes-position">1 / 8</span>
-            <button id="changes-next" type="button" aria-label="下一版">→</button>
+            <button id="changes-next" type="button" aria-label="下一版" data-i18n-aria="changes_next_aria">→</button>
           </div>
         </div>
       </div>
       <div class="changelog-viewport">
-        <div id="changelog-track" class="changelog-track" tabindex="0" aria-label="历史更新日志">
-          <article class="release-card release-loading">正在读取更新记录…</article>
+        <div id="changelog-track" class="changelog-track" tabindex="0" aria-label="历史更新日志" data-i18n-aria="changes_track_aria">
+          <article class="release-card release-loading" data-i18n="changes_loading">正在读取更新记录…</article>
         </div>
       </div>
     </section>
 
     <section class="features shell">
-      <article><b>28</b><span>套实测胶片与相纸配置</span></article>
-      <article><b>800 px</b><span>拖动时真实引擎快路径</span></article>
-      <article><b>6400 px</b><span>可选大图成片尺寸</span></article>
-      <article><b>RAW</b><span>LibRaw 解码与片边重印</span></article>
+      <article><b>28</b><span data-i18n="feat_1">套实测胶片与相纸配置</span></article>
+      <article><b>800 px</b><span data-i18n="feat_2">拖动时真实引擎快路径</span></article>
+      <article><b>6400 px</b><span data-i18n="feat_3">可选大图成片尺寸</span></article>
+      <article><b>RAW</b><span data-i18n="feat_4">LibRaw 解码与片边重印</span></article>
     </section>
 
     <section id="about" class="about shell">
       <div>
         <p class="eyebrow">ABOUT ZHAOYE</p>
-        <h2>让一张底片<br>重新被照亮。</h2>
+        <h2 data-i18n-html="about_title">让一张底片<br>重新被照亮。</h2>
       </div>
       <div class="about-copy">
-        <p>照夜，取自唐玄宗的名马「照夜白」。这间手机暗房也得先把光放进去，影才会浮出来。</p>
-        <p><a href="/guides/android-film-darkroom/">阅读：安卓手机上的胶片暗房，从 RAW 到片边成片 ↗</a></p>
-        <p>签名证书 SHA-256：<code>c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65</code></p>
+        <p data-i18n="about_p1">照夜，取自唐玄宗的名马「照夜白」。这间手机暗房也得先把光放进去，影才会浮出来。</p>
+        <p><a href="/guides/android-film-darkroom/" data-i18n="about_guide_link">阅读：安卓手机上的胶片暗房，从 RAW 到片边成片 ↗</a></p>
+        <p><span data-i18n="about_cert_label">签名证书 SHA-256：</span><code>c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65</code></p>
       </div>
     </section>
   </main>
@@ -379,29 +390,29 @@
   <footer class="shell">
     <span>照夜 ZHAOYE · 夢島千尋 / Shawn</span>
     <span>GPL-3.0-or-later</span>
-    <button id="privacy-settings" type="button">Cookie 设置</button>
+    <button id="privacy-settings" type="button" data-i18n="footer_cookie">Cookie 设置</button>
   </footer>
 
-  <aside id="privacy-sheet" class="privacy-sheet" role="dialog" aria-modal="false" aria-label="Cookie 与访问统计设置" aria-live="polite" hidden>
+  <aside id="privacy-sheet" class="privacy-sheet" role="dialog" aria-modal="false" aria-label="Cookie 与访问统计设置" data-i18n-aria="privacy_dialog_aria" aria-live="polite" hidden>
     <div>
       <div class="privacy-head">
         <p class="eyebrow">PRIVACY</p>
         <span id="privacy-status" class="privacy-status"></span>
-        <button id="privacy-close" class="privacy-close" type="button" aria-label="关闭弹窗">×</button>
+        <button id="privacy-close" class="privacy-close" type="button" aria-label="关闭弹窗" data-i18n-aria="close_aria">×</button>
       </div>
-      <h3>Cookie 与访问统计</h3>
-      <p>同意后会记录一次匿名访问，并通过服务器向 IP 定位服务查询大致城市，用于访客统计与地图。原始 IP 不写入统计数据库，不用于广告。</p>
+      <h3 data-i18n="privacy_title">Cookie 与访问统计</h3>
+      <p data-i18n="privacy_desc">同意后会记录一次匿名访问，并通过服务器向 IP 定位服务查询大致城市，用于访客统计与地图。原始 IP 不写入统计数据库，不用于广告。</p>
     </div>
     <div class="privacy-actions">
-      <button id="privacy-essential" type="button" class="button quiet">仅必要</button>
-      <button id="privacy-accept" type="button" class="button primary">同意统计</button>
+      <button id="privacy-essential" type="button" class="button quiet" data-i18n="privacy_essential">仅必要</button>
+      <button id="privacy-accept" type="button" class="button primary" data-i18n="privacy_accept">同意统计</button>
     </div>
   </aside>
 
-  <div id="photo-lightbox" class="photo-lightbox" role="dialog" aria-modal="true" aria-label="照片大图" hidden>
-    <button class="lightbox-close" type="button" aria-label="关闭">×</button>
-    <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张照片">←</button>
-    <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张照片">→</button>
+  <div id="photo-lightbox" class="photo-lightbox" role="dialog" aria-modal="true" aria-label="照片大图" data-i18n-aria="lightbox_aria" hidden>
+    <button class="lightbox-close" type="button" aria-label="关闭" data-i18n-aria="close_aria">×</button>
+    <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张照片" data-i18n-aria="gallery_prev_aria">←</button>
+    <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张照片" data-i18n-aria="gallery_next_aria">→</button>
     <img id="lightbox-image" alt="">
     <div class="lightbox-caption">
       <span id="lightbox-index">01 / 11</span>
@@ -409,6 +420,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261217-2"></script>
+  <script src="app.js?v=20261217-3"></script>
 </body>
 </html>
