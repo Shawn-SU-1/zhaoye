@@ -26,7 +26,7 @@ object Assets {
 
     // android-2: assets/engine/fonts joined the unpack (the three DroidSans
     // faces the edge print is set in), so an installed copy must be redone.
-    private const val VERSION = "engine-1.4.0-android-8-vk-batch"
+    private const val VERSION = "engine-1.4.0-android-9-vk-direct-fix"
 
     fun ensureEngine(context: Context): File {
         val root = File(context.filesDir, "engine")

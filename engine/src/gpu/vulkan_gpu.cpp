@@ -289,20 +289,6 @@ public:
             return false;
         }
         vkGetPhysicalDeviceMemoryProperties(physical_, &memory_properties_);
-        // The memory type a direct host+device upload lands in (unified-memory
-        // GPUs such as Adreno/Mali). Prefer HOST_COHERENT over non-coherent.
-        bool direct_coherent = false;
-        for (uint32_t i = 0; i < memory_properties_.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags flags = memory_properties_.memoryTypes[i].propertyFlags;
-            const VkMemoryPropertyFlags both = VkMemoryPropertyFlags(
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-            if ((flags & both) != both) continue;
-            const bool coherent = (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
-            if (direct_memory_type_ == UINT32_MAX || (coherent && !direct_coherent)) {
-                direct_memory_type_ = i;
-                direct_coherent = coherent;
-            }
-        }
 
         const float priority = 1.0f;
         VkDeviceQueueCreateInfo queue_create{};
@@ -317,6 +303,44 @@ public:
         result = vkCreateDevice(physical_, &device_create, nullptr, &device_);
         if (result != VK_SUCCESS) { error = vk_error("vkCreateDevice", result); return false; }
         vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+
+        // Probe a real storage+transfer buffer so direct_memory_type_ only
+        // picks a memory type the driver actually permits for compute SSBOs
+        // (e.g. Adreno 830 exposes earlier DEVICE_LOCAL|HOST_VISIBLE types
+        // that are excluded from regular buffer memoryTypeBits).
+        {
+            uint32_t valid_type_bits = ~0u;
+            VkBufferCreateInfo probe_info{};
+            probe_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            probe_info.size = 256;
+            probe_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                               VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            probe_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            VkBuffer probe_buf = VK_NULL_HANDLE;
+            if (vkCreateBuffer(device_, &probe_info, nullptr, &probe_buf) == VK_SUCCESS) {
+                VkMemoryRequirements probe_req{};
+                vkGetBufferMemoryRequirements(device_, probe_buf, &probe_req);
+                valid_type_bits = probe_req.memoryTypeBits;
+                vkDestroyBuffer(device_, probe_buf, nullptr);
+            }
+            int best_direct_score = -1;
+            const VkMemoryPropertyFlags both = VkMemoryPropertyFlags(
+                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+            for (uint32_t i = 0; i < memory_properties_.memoryTypeCount; ++i) {
+                if (!(valid_type_bits & (1u << i))) continue;
+                const VkMemoryPropertyFlags flags = memory_properties_.memoryTypes[i].propertyFlags;
+                if ((flags & both) != both) continue;
+                if (flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) continue;
+                int score = 0;
+                if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) score += 4;
+                if (flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) score += 2;
+                if (score > best_direct_score) {
+                    best_direct_score = score;
+                    direct_memory_type_ = i;
+                }
+            }
+        }
 
         VkCommandPoolCreateInfo pool_create{};
         pool_create.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -800,17 +824,26 @@ public:
 
     void* texture(Buffer* buffer, uint32_t width, uint32_t height,
                   uint32_t row_stride_px, std::string& error) override {
-        if (!buffer || width == 0 || height == 0 || row_stride_px < width ||
-            size_t(row_stride_px) * height * 4u * sizeof(uint16_t) != buffer->bytes) {
+        if (!buffer || width == 0 || height == 0 || row_stride_px < width) {
+            error = "invalid Vulkan result buffer";
+            return nullptr;
+        }
+        const size_t px_bytes = 4u * sizeof(uint16_t);
+        if (size_t(row_stride_px) > std::numeric_limits<size_t>::max() / px_bytes / height) {
+            error = "invalid Vulkan result buffer";
+            return nullptr;
+        }
+        const size_t expected_bytes = size_t(row_stride_px) * height * px_bytes;
+        if (buffer->bytes < expected_bytes) {
             error = "invalid Vulkan result buffer";
             return nullptr;
         }
         // A headless result is a separate CPU-owned RGBA16 copy. It remains
         // valid after the engine and VkDevice are destroyed, just as a Metal
         // texture keeps its own result alive after the render's buffers go.
-        void* pixels = std::malloc(buffer->bytes);
+        void* pixels = std::malloc(expected_bytes);
         if (!pixels) { error = "cannot allocate Vulkan result pixels"; return nullptr; }
-        if (!read(buffer, 0, pixels, buffer->bytes, error)) {
+        if (!read(buffer, 0, pixels, expected_bytes, error)) {
             std::free(pixels);
             return nullptr;
         }
@@ -949,6 +982,16 @@ private:
                 batch_has_work_ = false;
                 return false;
             }
+        }
+        if (batch_has_work_) {
+            VkMemoryBarrier host_vis{};
+            host_vis.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            host_vis.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            host_vis.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(batch_cmd_,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, 1, &host_vis, 0, nullptr, 0, nullptr);
         }
         VkResult result = vkEndCommandBuffer(batch_cmd_);
         if (result == VK_SUCCESS) {
@@ -1267,7 +1310,7 @@ private:
             for (Buffer* b : buffers_) {
                 if (b->persistent || b->refs != 0 || b->pending) continue;
                 if (b->bytes < bytes || b->bytes > max_reuse) continue;
-                if (want_direct && !b->mapped) continue;
+                if (want_direct != (b->mapped != nullptr)) continue;
                 if (!best || b->bytes < best->bytes) best = b;
             }
             if (best) {
@@ -1299,7 +1342,7 @@ private:
                     if (b->persistent || b->refs != 0 || !b->pending) continue;
                     pending_bytes += b->bytes;
                     if (b->bytes >= bytes && b->bytes <= max_reuse &&
-                        (!want_direct || b->mapped)) {
+                        (want_direct == (b->mapped != nullptr))) {
                         has_matching_pending = true;
                     }
                 }
@@ -1323,6 +1366,8 @@ private:
         if (want_direct && direct_memory_type_ != UINT32_MAX) {
             if (!create_direct_buffer(*b, error)) {
                 error.clear();
+                b->bytes = bytes;
+                b->persistent = persistent;
                 if (!create_buffer(*b, error)) return {};
             }
         } else {
@@ -1344,6 +1389,7 @@ private:
     }
 
     bool create_direct_buffer(Buffer& b, std::string& error) {
+        if (b.bytes == 0) { error = "Vulkan direct buffer size is zero"; return false; }
         VkBufferCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         create.size = VkDeviceSize(b.bytes);
@@ -1379,6 +1425,7 @@ private:
 
     bool create_buffer(Buffer& b, std::string& error, bool staging = false, bool readback = false,
                        bool storage_host = false) {
+        if (b.bytes == 0) { error = "Vulkan buffer size is zero"; return false; }
         VkBufferCreateInfo create{};
         create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         create.size = VkDeviceSize(b.bytes);

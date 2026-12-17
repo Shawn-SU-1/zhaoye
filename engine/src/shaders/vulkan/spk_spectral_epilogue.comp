@@ -37,6 +37,7 @@ void main() {
         if (tid < n_wl) {
             s_base[tid] = base_data.value[tid];
         }
+        memoryBarrierShared();
         barrier();
     }
     uint pixel = spk_global_index();
