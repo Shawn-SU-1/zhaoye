@@ -7,7 +7,7 @@
 
 [简体中文](README.md) · [日本語](README.ja.md) · **English**
 
-> **Download Zhaoye 0.2.5**
+> **Download Zhaoye 0.2.6**
 >
 > [GitHub Release](https://github.com/Shawn-SU-1/zhaoye/releases/latest) ·
 > [Official website](https://zhaoye.8889.hair/) ·
@@ -15,7 +15,7 @@
 > [Baidu Netdisk (code h1ec)](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
 >
 > Requires a real arm64 device running Android 8.0+ with Vulkan 1.1. The GitHub
-> release is the official `0.2.5` package. The Lanzou mirror is available for
+> release is the official `0.2.6` package. The Lanzou mirror is available for
 > mainland China. The app also checks for updates at launch without blocking edits.
 
 An Android darkroom that runs the same C++20 spectral print engine on a phone
@@ -36,8 +36,9 @@ Package name: `com.shawn.zhaoye`. The native library is still called
 
 ## The 0.2 workflow
 
-- Single-screen darkroom: photograph, four parameter groups and bottom
-  navigation remain visible together.
+- Adaptive darkroom layout: compact single-pane vertical darkroom on phones and
+  foldable cover screens, automatically switching to a two-pane side-by-side
+  darkroom on unfolded inner screens and tablets (`≥ 600dp`).
 - Four parameter groups: Tone, Texture, Film and Film Edge.
 - Pinch to zoom, double-tap to enlarge, and a 3400 px detail frame after the
   gesture settles for checking grain and edge lettering.
@@ -46,7 +47,10 @@ Package name: `com.shawn.zhaoye`. The native library is still called
 - App-specific benchmark based on real 800 px renders, film-edge rendering,
   reprints and the 1600 px finishing frame. It recommends whether interactive
   preview should be enabled.
-- Export size can be selected directly before saving or sharing.
+- Unified error code system surfacing clear codes, causes and recovery tips while
+  preserving raw engine diagnostics in exported logs.
+- Export size can be selected directly before saving or sharing (3200 / 4800 /
+  6400 / source resolution).
 
 ```text
 scene light → film exposure → development (dye density) → enlarger
@@ -62,6 +66,12 @@ scene light → film exposure → development (dye density) → enlarger
 The black border is the film rebate: unexposed base, sprocket holes, edge
 lettering, frame numbers, DX code and the date back. It is not the edge of the
 paper. Photographic paper itself has no border.
+
+### Foldable & wide-screen layout (v0.2.6)
+
+| Cover screen (27:9 single-pane) | Unfolded inner screen (3:4 dual-pane) | Unfolded inner screen (42 MP portrait RAW) |
+| :---: | :---: | :---: |
+| ![Cover screen](docs/screenshots/foldable-cover-portrait.png) | ![Inner screen dual-pane](docs/screenshots/foldable-inner-dualpane.png) | ![Inner screen 42MP RAW](docs/screenshots/foldable-inner-raw.png) |
 
 ![edge lettering at 4x](docs/screenshots/edge-print-zoom.png)
 
@@ -132,7 +142,7 @@ run the Vulkan pipeline; a real device with Vulkan 1.1 is required.
 
 ## Install
 
-Download `Zhaoye-0.2.5-arm64-v8a.apk` from
+Download `Zhaoye-0.2.6-arm64-v8a.apk` from
 [Releases](https://github.com/Shawn-SU-1/zhaoye/releases/latest), or use the
 [Lanzou mirror](https://wwbjy.lanzouv.com/b0hebl34b) (password `23nt`) or
 [Baidu Netdisk mirror](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
@@ -143,8 +153,8 @@ Release certificate SHA-256:
 `c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65`
 
 ```bash
-sha256sum Zhaoye-0.2.5-arm64-v8a.apk
-# fd2bf48e199d2c41976b82438fbf387da03c875010f6250c6c51c6c599996258
+sha256sum Zhaoye-0.2.6-arm64-v8a.apk
+# e5dd902ec9e9148d3ccc1ad64a115fe64127cd3af97a3ac606d9ff6cab3bc979
 ```
 
 Uninstall an older local debug build before installing a release build; the
@@ -152,17 +162,18 @@ signatures differ.
 
 ## Measured performance
 
-Xiaomi `cetus`, Adreno 660 and Android 11:
+Xiaomi MIX FOLD (`cetus`, Snapdragon 888 / Adreno 660, Android 11) with v0.2.6
+Vulkan command batching and persistent pipeline cache:
 
-- 800 px full spectral render: roughly 2.9 fps / 343 ms
-- Cached-negative reprint: roughly 9.9 fps / 101 ms
-- 800 px render with film edge: roughly 1.5 fps / 651 ms
-- 1600 px finishing render: roughly 1.5 s
-- App-specific benchmark score: 45/100, which recommends disabling interactive
-  preview on this device
+- 800 px full spectral render (warm): **151.4 ms** (down from ~343 ms, 2.27×)
+- Cached-negative reprint: **49.6–76.5 ms** (down from ~101 ms)
+- 800 px render with film edge: **203.1 ms** (down from ~651 ms, 3.21×)
+- 1600 px full preview (warm): **471.8 ms** (down from ~1.5 s, 3.18×)
+- 42 MP Sony ARW 6400 px export with film edge: **24.3 s** (`6400×4240`)
+- 42 MP portrait ARW source-size tiled export with film edge: **33.6 s** (`5822×8784`, 51.1 MP)
 
-The rendering cost depends heavily on the GPU driver. Better devices may score
-differently; run the benchmark in App Settings.
+The rendering cost depends heavily on the GPU driver; run the built-in benchmark
+in App Settings to calibrate interactive preview on your device.
 
 ## RAW
 
@@ -199,9 +210,9 @@ does not depend on fonts installed by the ROM.
   recommend turning it off.
 - Export sizes are 3200, 4800, 6400 and source resolution. Source resolution is
   practical for RAW only; JPEG falls back to 3200 to avoid excessive heap use.
-- On Adreno 660, a 42 MP source-resolution export can exceed the Vulkan storage
-  buffer limit and lose the device. Zhaoye rebuilds the engine and falls back
-  to 3200.
+- Exports above 16 MP automatically use overlapped tiled rendering; on Adreno 660,
+  `node_geometry` slices `> 192 MiB` source buffers via 64-bit DMA copies to avoid
+  the hardware 256 MiB SSBO cutoff, enabling full 42 MP source-resolution exports.
 - Half-frame stitching, CLI and MCP are not available. Their upstream
   implementations depend on Apple services and would require a rewrite.
 - Android Motion Photos can usually be selected and edited through their still
@@ -213,13 +224,16 @@ See [ROADMAP.md](ROADMAP.md) for planned work and explicit non-goals.
 
 ## Large exports
 
-A full 7968×5320 float32 RGB frame is 485 MiB, approximately 95% of the 512 MiB
-storage-buffer limit reported by Adreno 660. The pipeline needs several
-full-resolution images alive at once, so Vulkan can fail with
-`VK_ERROR_DEVICE_LOST (-4)`. 6400×4273 uses about 315 MiB and completes.
+A full 7968×5320 float32 RGB frame is 485 MiB. Although Adreno 660 advertises a
+512 MiB storage buffer range, shader SSBO indexing cuts off at **256 MiB** (`2^28`
+bytes), and keeping multiple 485 MiB intermediates alive at once previously caused
+`VK_ERROR_DEVICE_LOST (-4)`.
 
-The long-term solution is overlapped tiled rendering, including halo margins
-for grain and halation. It is an engine-level change and not implemented yet.
+Zhaoye v0.2.6 combines overlapped horizontal tiled rendering (with 160 px halos
+and global metering calibration) with 64-bit DMA row slicing (`vkCmdCopyBuffer`)
+in `node_geometry` whenever a source buffer exceeds 192 MiB. Full 42 MP portrait
+RAW exports with film edge (`5822×8784`) now complete cleanly on Adreno 660 in
+~33.6 s without seams or black bands.
 
 ## Troubleshooting
 
