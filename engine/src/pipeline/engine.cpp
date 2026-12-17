@@ -244,9 +244,15 @@ struct spk_session {
     std::vector<float> mask_field;
 
     std::mutex lock;
+    std::mutex progress_lock;
     Progress progress;
+    std::atomic<bool> cancel_flag{false};
     // Safe to read from a UI thread while `lock` is held by a render.
     std::atomic<double> live_progress_pct{0.0};
+    // Lock-free snapshots for memory_report_json() when a render holds `lock`.
+    std::atomic<size_t> reported_source_bytes{0};
+    std::atomic<size_t> reported_negative_bytes{0};
+    std::atomic<int> reported_negatives{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -428,13 +434,23 @@ struct spk_engine {
         int negative_count = 0;
         for (spk_session* s : sessions) {
             size_t source = 0;
-            if (gpu && s->source.buf) source = gpu->size_bytes(s->source.buf.get());
             size_t negatives = 0;
             int count = 0;
-            for (const auto& kv : s->tiers) {
-                if (!kv.second.has_negative || !kv.second.negative.buf || !gpu) continue;
-                negatives += gpu->size_bytes(kv.second.negative.buf.get());
-                ++count;
+            std::unique_lock<std::mutex> slk(s->lock, std::try_to_lock);
+            if (slk.owns_lock()) {
+                if (gpu && s->source.buf) source = gpu->size_bytes(s->source.buf.get());
+                for (const auto& kv : s->tiers) {
+                    if (!kv.second.has_negative || !kv.second.negative.buf || !gpu) continue;
+                    negatives += gpu->size_bytes(kv.second.negative.buf.get());
+                    ++count;
+                }
+                s->reported_source_bytes.store(source, std::memory_order_relaxed);
+                s->reported_negative_bytes.store(negatives, std::memory_order_relaxed);
+                s->reported_negatives.store(count, std::memory_order_relaxed);
+            } else {
+                source = s->reported_source_bytes.load(std::memory_order_relaxed);
+                negatives = s->reported_negative_bytes.load(std::memory_order_relaxed);
+                count = s->reported_negatives.load(std::memory_order_relaxed);
             }
             source_bytes += source;
             negative_bytes += negatives;
@@ -623,12 +639,13 @@ void spk_engine_destroy(spk_engine* engine) {
 
 const char* spk_capabilities(spk_engine* engine) {
     if (!engine) return "";
-    std::lock_guard<std::mutex> guard(engine->lock);
-    // Recomputed rather than served from the cache, because the session count
-    // it reports changes -- the status bar reads it to tell "switching frames
-    // is slow" from "the cache evicts on every switch".
-    engine->cached_capabilities = engine->capabilities_json().dump();
-    return engine->cached_capabilities.c_str();
+    thread_local std::string tl_capabilities;
+    {
+        std::lock_guard<std::mutex> guard(engine->lock);
+        engine->cached_capabilities = engine->capabilities_json().dump();
+        tl_capabilities = engine->cached_capabilities;
+    }
+    return tl_capabilities.c_str();
 }
 
 const char* spk_params_schema(spk_engine* engine) {
@@ -637,12 +654,13 @@ const char* spk_params_schema(spk_engine* engine) {
 
 const char* spk_memory_report(spk_engine* engine) {
     if (!engine) return "";
-    // The same lifetime as `spk_capabilities`, and for the same reason: the
-    // numbers move, so a cached string would be a report about a moment the
-    // caller did not ask about.
-    std::lock_guard<std::mutex> guard(engine->lock);
-    engine->cached_memory_report = engine->memory_report_json().dump();
-    return engine->cached_memory_report.c_str();
+    thread_local std::string tl_memory_report;
+    {
+        std::lock_guard<std::mutex> guard(engine->lock);
+        engine->cached_memory_report = engine->memory_report_json().dump();
+        tl_memory_report = engine->cached_memory_report;
+    }
+    return tl_memory_report.c_str();
 }
 
 spk_status spk_warm_up(spk_engine* engine, const char* film_stock, const char* print_stock,
@@ -935,7 +953,10 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
         }
         engine->gpu->end_frame();
         if (!session->source.buf) { g_error = upload_error; return nullptr; }
-        if (frame.host && frame.channels == 3 && uploaded.pixels() > 1'000'000) {
+        session->reported_source_bytes.store(
+            engine->gpu->size_bytes(session->source.buf.get()), std::memory_order_relaxed);
+        if (std::getenv("SPEKTRAFILM_VERIFY_UPLOAD") != nullptr &&
+            frame.host && frame.channels == 3 && uploaded.pixels() > 1'000'000) {
             const uint64_t count = uploaded.pixels();
             const uint64_t samples[] = {
                 0, count / 3, count / 2, count > 1 ? count - 1 : 0
@@ -1153,6 +1174,17 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
                                 negative.bytes(), error)) return false;
     state.negative = kept;
     state.has_negative = true;
+    {
+        size_t neg_bytes = 0;
+        int neg_count = 0;
+        for (const auto& kv : session->tiers) {
+            if (!kv.second.has_negative || !kv.second.negative.buf) continue;
+            neg_bytes += gpu->size_bytes(kv.second.negative.buf.get());
+            ++neg_count;
+        }
+        session->reported_negative_bytes.store(neg_bytes, std::memory_order_relaxed);
+        session->reported_negatives.store(neg_count, std::memory_order_relaxed);
+    }
     out = kept;
     return true;
 }
@@ -1218,12 +1250,18 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->live_progress_pct.store(0.0);
-    session->progress.live_pct = &session->live_progress_pct;
-    session->progress.progress_id = "p" + std::to_string(next_id());
-    // Opt-in, because turning it on serialises every node. See Progress.
-    session->progress.detailed = std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr;
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        session->progress = Progress{};
+        session->cancel_flag.store(false, std::memory_order_relaxed);
+        session->live_progress_pct.store(0.0);
+        session->progress.lock = &session->progress_lock;
+        session->progress.cancel_flag = &session->cancel_flag;
+        session->progress.live_pct = &session->live_progress_pct;
+        session->progress.progress_id = "p" + std::to_string(next_id());
+        // Opt-in, because turning it on serialises every node. See Progress.
+        session->progress.detailed = std::getenv("SPEKTRAFILM_NODE_TIMINGS") != nullptr;
+    }
 
     gpu->begin_frame();
     // RFC-020 §3.2, after the frame marker so that an event arriving as this
@@ -1271,9 +1309,12 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
         std::chrono::steady_clock::now() - started).count();
     out->reprint = use_reprint && had_negative ? 1 : 0;
     out->negative_was_cached = use_reprint && had_negative ? 1 : 0;
-    std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
-                  session->progress.progress_id.c_str());
-    session->progress.done = true;
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
+                      session->progress.progress_id.c_str());
+        session->progress.done = true;
+    }
     return SPK_OK;
 }
 
@@ -1327,9 +1368,13 @@ const PrintLut* prepare_lut(spk_session* session, const char* print_stock, const
     spk_engine* engine = session->engine;
     const std::string stock = (print_stock && *print_stock) ? print_stock
                                                             : session->params.print_stock;
-    const PrintLut* lut = engine->print_luts.get(engine->blob, stock, error);
-    if (!lut) return nullptr;
-    if (!lut_buffer_for(engine, *lut, table, error)) return nullptr;
+    const PrintLut* lut = nullptr;
+    {
+        std::lock_guard<std::mutex> eguard(engine->lock);
+        lut = engine->print_luts.get(engine->blob, stock, error);
+        if (!lut) return nullptr;
+        if (!lut_buffer_for(engine, *lut, table, error)) return nullptr;
+    }
 
     Image tier_source;
     if (!tier_image(session, tier, tier_source, error)) return nullptr;
@@ -1533,8 +1578,14 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        session->progress = Progress{};
+        session->cancel_flag.store(false, std::memory_order_relaxed);
+        session->progress.lock = &session->progress_lock;
+        session->progress.cancel_flag = &session->cancel_flag;
+        session->progress.progress_id = "p" + std::to_string(next_id());
+    }
 
     gpu->begin_frame();
     std::string error;
@@ -1606,8 +1657,14 @@ spk_status spk_export_di(spk_session* session, const char* print_stock, spk_resu
 
     gpu::Gpu* gpu = session->engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        session->progress = Progress{};
+        session->cancel_flag.store(false, std::memory_order_relaxed);
+        session->progress.lock = &session->progress_lock;
+        session->progress.cancel_flag = &session->cancel_flag;
+        session->progress.progress_id = "p" + std::to_string(next_id());
+    }
 
     gpu->begin_frame();
     std::string error;
@@ -1676,8 +1733,14 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     spk_engine* engine = session->engine;
     gpu::Gpu* gpu = engine->gpu;
     const auto started = std::chrono::steady_clock::now();
-    session->progress = Progress{};
-    session->progress.progress_id = "p" + std::to_string(next_id());
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        session->progress = Progress{};
+        session->cancel_flag.store(false, std::memory_order_relaxed);
+        session->progress.lock = &session->progress_lock;
+        session->progress.cancel_flag = &session->cancel_flag;
+        session->progress.progress_id = "p" + std::to_string(next_id());
+    }
 
     // The session's own negative at full tier (cached when warm), through a
     // pipeline of its own with the DI switched on -- so the export does not
@@ -2257,15 +2320,19 @@ spk_status spk_solve(spk_session* session, const char* target, char** out_json) 
 
 void spk_cancel(spk_session* session, const char* progress_id) {
     if (!session) return;
-    // Deliberately not under the session lock: the render holds that lock for
-    // its whole duration, so taking it here would make cancellation wait for
-    // the thing it is cancelling. `cancelled` is read between nodes.
-    if (!progress_id || session->progress.progress_id == progress_id)
+    // Deliberately not under `session->lock`: the render holds that lock for
+    // its whole duration. `progress_lock` is only ever held for microsecond
+    // metadata updates, so cancellation stays immediate and race-free.
+    std::lock_guard<std::mutex> plk(session->progress_lock);
+    if (!progress_id || session->progress.progress_id == progress_id) {
         session->progress.cancelled = true;
+        session->cancel_flag.store(true, std::memory_order_relaxed);
+    }
 }
 
 spk_status spk_progress(spk_session* session, const char* progress_id, char** out_json) {
     if (!session) { g_error = "session is null"; return SPK_ERR_INVALID_ARG; }
+    std::lock_guard<std::mutex> plk(session->progress_lock);
     const Progress& p = session->progress;
     if (progress_id && *progress_id && p.progress_id != progress_id) {
         g_error = std::string("unknown progress id '") + progress_id + "'";

@@ -57,7 +57,7 @@ void main() {
     float Ba = 400.0 * sB * fB / (27.13 + fB) + 0.1;
     float a = Ra - 12.0 * Ga / 11.0 + Ba / 11.0;
     float bb = (Ra + Ga - 2.0 * Ba) / 9.0;
-    float hrad = atan(bb, a);
+    float hrad = (a == 0.0 && bb == 0.0) ? 0.0 : atan(bb, a);
     float e_t = 0.25 * (cos(hrad + 2.0) + 3.8);
     float A = (2.0 * Ra + Ga + Ba / 20.0 - 0.305) * N_bb;
     float Aratio = A / A_w;
@@ -83,15 +83,16 @@ void main() {
         Jp = Ln * L_white;
     }
 
-    float Lc = clamp(Jp, L_grid0, L_grid1);
+    float Lc = clamp(isnan(Jp) ? L_grid0 : Jp, L_grid0, L_grid1);
     float Li = (Lc - L_grid0) / (L_grid1 - L_grid0) * float(nL - 1u);
     int l0 = clamp(int(floor(Li)), 0, int(nL) - 2);
     float lf = Li - float(l0);
     float hue_index = (hrad - h_grid0) / h_step;
+    if (isnan(hue_index) || isinf(hue_index)) hue_index = 0.0;
     float hue_floor = floor(hue_index);
     int nhi = int(nh);
-    int h0 = ((int(hue_floor) % nhi) + nhi) % nhi;
-    int h1 = (h0 + 1) % nhi;
+    int h0 = clamp(int(mod(hue_floor, float(nh))), 0, nhi - 1);
+    int h1 = (h0 + 1 == nhi) ? 0 : (h0 + 1);
     float hf = hue_index - hue_floor;
     float c00 = cmax.value[l0 * nhi + h0], c01 = cmax.value[l0 * nhi + h1];
     float c10 = cmax.value[(l0 + 1) * nhi + h0];

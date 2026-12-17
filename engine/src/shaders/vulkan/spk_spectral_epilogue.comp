@@ -17,27 +17,62 @@ uint spk_global_index() {
     return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
 }
 
+const uint kSharedMaxWl = 128u;
+shared float s_chd[kSharedMaxWl * 3u];
+shared float s_base[kSharedMaxWl];
+shared float s_ixs[kSharedMaxWl * 3u];
+
 void main() {
+    uint n_px = meta.value[0];
+    uint n_wl = meta.value[1];
+    uint mode = meta.value[2];
+    bool use_shared = (n_wl <= kSharedMaxWl);
+    if (use_shared) {
+        uint tid = gl_LocalInvocationIndex;
+        uint n_wl3 = n_wl * 3u;
+        for (uint k = tid; k < n_wl3; k += 256u) {
+            s_chd[k] = characteristic.value[k];
+            s_ixs[k] = integral_data.value[k];
+        }
+        if (tid < n_wl) {
+            s_base[tid] = base_data.value[tid];
+        }
+        barrier();
+    }
     uint pixel = spk_global_index();
-    if (pixel >= meta.value[0]) return;
+    if (pixel >= n_px) return;
     float c0 = input_data.value[3u * pixel];
     float c1 = input_data.value[3u * pixel + 1u];
     float c2 = input_data.value[3u * pixel + 2u];
     vec3 accumulated = vec3(0.0);
-    for (uint wavelength = 0u; wavelength < meta.value[1]; ++wavelength) {
-        float density = c0 * characteristic.value[3u * wavelength]
-                      + c1 * characteristic.value[3u * wavelength + 1u]
-                      + c2 * characteristic.value[3u * wavelength + 2u]
-                      + base_data.value[wavelength];
-        float transmission = exp2(-density * 3.321928094887362);
-        accumulated.x += transmission * integral_data.value[3u * wavelength];
-        accumulated.y += transmission * integral_data.value[3u * wavelength + 1u];
-        accumulated.z += transmission * integral_data.value[3u * wavelength + 2u];
+    if (use_shared) {
+        for (uint wavelength = 0u; wavelength < n_wl; ++wavelength) {
+            uint w3 = 3u * wavelength;
+            float density = c0 * s_chd[w3]
+                          + c1 * s_chd[w3 + 1u]
+                          + c2 * s_chd[w3 + 2u]
+                          + s_base[wavelength];
+            float transmission = exp2(-density * 3.321928094887362);
+            accumulated.x += transmission * s_ixs[w3];
+            accumulated.y += transmission * s_ixs[w3 + 1u];
+            accumulated.z += transmission * s_ixs[w3 + 2u];
+        }
+    } else {
+        for (uint wavelength = 0u; wavelength < n_wl; ++wavelength) {
+            float density = c0 * characteristic.value[3u * wavelength]
+                          + c1 * characteristic.value[3u * wavelength + 1u]
+                          + c2 * characteristic.value[3u * wavelength + 2u]
+                          + base_data.value[wavelength];
+            float transmission = exp2(-density * 3.321928094887362);
+            accumulated.x += transmission * integral_data.value[3u * wavelength];
+            accumulated.y += transmission * integral_data.value[3u * wavelength + 1u];
+            accumulated.z += transmission * integral_data.value[3u * wavelength + 2u];
+        }
     }
     for (uint channel = 0u; channel < 3u; ++channel) {
         float value = max(accumulated[channel] * epilogue.value[channel]
                           + epilogue.value[3u + channel], 0.0) + 1e-10;
-        if (meta.value[2] == 0u) value = log(value) * 0.4342944819032518;
+        if (mode == 0u) value = log(value) * 0.4342944819032518;
         output_data.value[3u * pixel + channel] = value;
     }
 }

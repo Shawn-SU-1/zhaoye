@@ -6,7 +6,7 @@
 layout(local_size_x = 256) in;
 // vulkan_gpu.cpp sets this from the device's measured fma behaviour.
 layout(constant_id = 0) const bool SPK_FUSED_FMA = true;
-layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } image_data;
+layout(set = 0, binding = 0, std430) buffer Input { float value[]; } image_data;
 layout(set = 0, binding = 1, std430) readonly buffer Coefficients { float value[]; } coefficients;
 layout(set = 0, binding = 2, std430) readonly buffer Active { uint value[]; } active_channels;
 layout(set = 0, binding = 3, std430) readonly buffer Accumulator { float value[]; } accumulator;
@@ -91,10 +91,19 @@ void main() {
     vec2 B2 = vec2(coefficients.value[8u * channel + 4u], coefficients.value[8u * channel + 5u]);
     vec2 B3 = vec2(coefficients.value[8u * channel + 6u], coefficients.value[8u * channel + 7u]);
     if (active_channels.value[channel] == 0u) {
+        float w = mix_weights.value[channel];
         for (uint i = 0u; i < length; ++i) {
             uint index = base + i * stride;
-            precise float mixed = accumulator.value[index] + mix_weights.value[channel] * image_data.value[index];
-            output_data.value[index] = accumulate != 0u ? mixed : image_data.value[index];
+            float src = image_data.value[index];
+            if (accumulate == 1u) {
+                precise float mixed = accumulator.value[index] + w * src;
+                output_data.value[index] = mixed;
+            } else if (accumulate == 2u) {
+                precise float mixed = w * src;
+                output_data.value[index] = mixed;
+            } else {
+                output_data.value[index] = src;
+            }
         }
         return;
     }
@@ -110,14 +119,22 @@ void main() {
     }
     float xn = output_data.value[base + (length - 1u) * stride];
     vec2 y1 = vec2(xn, 0.0), y2 = y1, y3 = y1;
+    float w = mix_weights.value[channel];
     for (int i = int(length) - 1; i >= 0; --i) {
         uint index = base + uint(i) * stride;
         vec2 v = df_mul_f(B, output_data.value[index]);
         v = df_add(v, df_mul(B1, y1));
         v = df_add(v, df_mul(B2, y2));
         v = df_add(v, df_mul(B3, y3));
-        precise float mixed = accumulator.value[index] + mix_weights.value[channel] * v.x;
-        output_data.value[index] = accumulate != 0u ? mixed : v.x;
+        if (accumulate == 1u) {
+            precise float mixed = accumulator.value[index] + w * v.x;
+            output_data.value[index] = mixed;
+        } else if (accumulate == 2u) {
+            precise float mixed = w * v.x;
+            output_data.value[index] = mixed;
+        } else {
+            output_data.value[index] = v.x;
+        }
         y3 = y2; y2 = y1; y1 = v;
     }
 }

@@ -99,7 +99,7 @@ const SchemaField kFields[] = {
     // absent rather than zero-width.
     {"striped",                  "settings.striped",                     B, PRINT, false, 0, 0, true},
     {"strip_rows",               "settings.strip_rows",                  I, PRINT, true, 0.0, 16384.0, true},
-    {"strip_budget_bytes",       "settings.strip_budget_bytes",          I, PRINT, true, 0.0, 8e9, true},
+    {"strip_budget_bytes",       "settings.strip_budget_bytes",          I, PRINT, true, 0.0, 2147483647.0, true},
     // Source-tile reference statistics. These are SHOOT fields because they
     // feed the film's global highlight nodes, and zero means "measure this
     // render" -- the ordinary whole-frame path.

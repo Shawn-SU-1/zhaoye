@@ -193,7 +193,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         if (!film_sensitivity(*colour_, *blob_, film, bare, film_sensitivity_edge_, error)) return false;
     }
     {
-        const Vec* lut = nullptr;
+        std::shared_ptr<const Vec> lut;
         size_t side = 0;
         if (!cache_->tc_lut(*colour_, *blob_, film, params_.settings,
                             params_.io.input_gamut_compress, film_sensitivity_, lut, side, error))
@@ -201,7 +201,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.tc_lut_side = side;
         baked_.tc_lut = gpu_->upload_persistent_f32(lut->data(), lut->size(), error);
         if (!baked_.tc_lut) return false;
-        tc_lut_host_ = *lut;
+        tc_lut_host_ = std::move(lut);
     }
     {
         Mat3 m;
@@ -289,7 +289,7 @@ bool Pipeline::build(const Params& params, std::string& error) {
     // A positive has no mask and no paper, so the switch means nothing there.
     di_active_ = params_.io.digital_intermediate && !params_.io.scan_film && !film.info.is_positive();
     if (di_active_) {
-        if (!di_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
+        if (!di_constants(*colour_, *blob_, params_, *tc_lut_host_, baked_.tc_lut_side, tc_b_host_,
                           film_sensitivity_, di_, error)) return false;
         const Vec zero(kNumWavelengths, 0.0);
         baked_.di_chd = gpu_->upload_persistent_f32(di_.chd.data(), di_.chd.size(), error);
@@ -336,6 +336,17 @@ bool Pipeline::build(const Params& params, std::string& error) {
         baked_.scan_base = gpu_->upload_persistent_f32(sc.base_density.data(), sc.base_density.size(), error);
         baked_.scan_ixs = gpu_->upload_persistent_f32(sc.illum_x_sens.data(), sc.illum_x_sens.size(), error);
         if (!baked_.scan_chd || !baked_.scan_base || !baked_.scan_ixs) return false;
+        for (size_t i = 0; i < kNumWavelengths * 3; ++i) {
+            scan_chd_host_[i] = float(sc.channel_density[i]);
+            scan_ixs_host_[i] = float(sc.illum_x_sens[i]);
+        }
+        for (size_t i = 0; i < kNumWavelengths; ++i) {
+            scan_base_host_[i] = float(sc.base_density[i]);
+        }
+        print_constants_valid_ = false;
+        print_chd_ = gpu::BufferRef{};
+        print_base_ = gpu::BufferRef{};
+        print_ixs_ = gpu::BufferRef{};
 
         // The glare's tint is the viewing illuminant's own XYZ.
         double illum_xyz[3] = {0, 0, 0};
@@ -615,13 +626,54 @@ bool Pipeline::node_geometry(const Image& in, Image& out, std::string& error) {
     const uint32_t ch = turns % 2 == 0 ? oh : ow;
 
     const double a = g.rotation_deg * 3.14159265358979323846 / 180.0;
-    const double vals[8] = {
+    const double ca = std::cos(a), sa = std::sin(a);
+    double vals[8] = {
         g.crop_w * double(in.w) / double(cw), g.crop_h * double(in.h) / double(ch),
         g.crop_w * double(in.w) / 2.0, g.crop_h * double(in.h) / 2.0,
         (g.crop_x + g.crop_w / 2.0) * double(in.w) - 0.5,
         (g.crop_y + g.crop_h / 2.0) * double(in.h) - 0.5,
-        std::cos(a), std::sin(a),
+        ca, sa,
     };
+
+    // Some mobile GPUs (e.g. Adreno 660) wrap/zero SSBO shader reads past 256 MiB
+    // despite reporting maxStorageBufferRange = 512 MiB. When cropping a tile out of
+    // a >192 MiB source plane, DMA-copy just the needed row band into a compact
+    // buffer via vkCmdCopyBuffer (which uses 64-bit offsets) so the shader always
+    // indexes well below 256 MiB.
+    Image src = in;
+    if (in.bytes() > (192u << 20) && in.h > 4) {
+        const double u_bounds[2] = {0.5, std::max(0.5, double(cw) - 0.5)};
+        const double v_bounds[2] = {0.5, std::max(0.5, double(ch) - 0.5)};
+        double min_fy = double(in.h), max_fy = -1.0;
+        for (double u : u_bounds) {
+            const double px = vals[0] * u - vals[2];
+            for (double v : v_bounds) {
+                const double py = vals[1] * v - vals[3];
+                const double fy = vals[5] + px * sa + py * ca;
+                min_fy = std::min(min_fy, fy);
+                max_fy = std::max(max_fy, fy);
+            }
+        }
+        const int64_t y_lo = std::clamp<int64_t>(int64_t(std::floor(min_fy)) - 2, 0, int64_t(in.h) - 1);
+        const int64_t y_hi = std::clamp<int64_t>(int64_t(std::ceil(max_fy)) + 2, 0, int64_t(in.h) - 1);
+        const uint32_t slice_h = uint32_t(y_hi - y_lo + 1);
+        if (slice_h < in.h) {
+            Image slice;
+            slice.h = slice_h;
+            slice.w = in.w;
+            slice.c = 3;
+            slice.buf = gpu_->alloc(slice.bytes(), error);
+            if (!slice.buf) return false;
+            const size_t row_bytes = size_t(in.w) * 3 * sizeof(float);
+            if (!gpu_->copy(slice.buf.get(), 0, in.buf.get(),
+                            size_t(y_lo) * row_bytes, slice.bytes(), error)) {
+                return false;
+            }
+            src = slice;
+            vals[5] -= double(y_lo);
+        }
+    }
+
     // Each constant as a (hi, lo) float pair: the kernel carries the pixel
     // mapping as a double-float because a float32 coordinate on an 8k axis is
     // off by half a pixel at the far edge.
@@ -636,9 +688,9 @@ bool Pipeline::node_geometry(const Image& in, Image& out, std::string& error) {
     out.buf = gpu_->alloc(out.bytes(), error);
     if (!out.buf) return false;
     const uint32_t flips = (g.flip_h ? 1u : 0u) | (g.flip_v ? 2u : 0u);
-    const uint32_t meta[6] = {in.h, in.w, oh, ow, turns, flips};
+    const uint32_t meta[6] = {src.h, src.w, oh, ow, turns, flips};
     return gpu_->dispatch("spk_geometry_resample_df",
-                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(g_buf),
+                          {gpu::Arg::buf(src.buf), gpu::Arg::buf(g_buf),
                            gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(out.buf)},
                           out.pixels(), error);
 }
@@ -1519,32 +1571,58 @@ namespace {
 }  // namespace
 
 bool Pipeline::refresh_print_constants(std::string& error) {
-    // Every value here changes when a filter shift does, and the filter shifts
-    // are live-mutable -- the caller writes them straight onto this pipeline
-    // between renders. So they are re-derived per print run, exactly as the
-    // reference's node body recomputes them per call.
-    if (!print_constants(*colour_, *blob_, params_, tc_lut_host_, baked_.tc_lut_side,
-                         print_constants_, error)) return false;
+    // Only recompute and re-upload enlarger spectral constants when one of the
+    // live-mutable fields that print_constants() actually reads has changed.
+    // `print_chd_` and `print_base_` come solely from the film profile and stay
+    // cached across every reprint for the lifetime of this Pipeline.
+    const PrintConstKey key{
+        params_.enlarger.c_filter_neutral,
+        params_.enlarger.m_filter_neutral,
+        params_.enlarger.y_filter_neutral,
+        params_.enlarger.m_filter_shift,
+        params_.enlarger.y_filter_shift,
+        params_.enlarger.filter_shift_scale,
+        params_.enlarger.preflash_exposure,
+        params_.enlarger.preflash_m_filter_shift,
+        params_.enlarger.preflash_y_filter_shift,
+        params_.camera.exposure_compensation_ev,
+        params_.enlarger.print_exposure_compensation,
+        params_.enlarger.normalize_print_exposure,
+    };
+    if (!print_constants_valid_ || !(key == print_constants_key_) ||
+        !print_chd_ || !print_base_ || !print_ixs_) {
+        if (!print_constants(*colour_, *blob_, params_, *tc_lut_host_, baked_.tc_lut_side,
+                             print_constants_, error)) return false;
 
-    const SpectralConstants& sc = print_constants_.spectral;
-    print_chd_ = gpu_->upload_persistent_f32(sc.channel_density.data(), sc.channel_density.size(), error);
-    print_base_ = gpu_->upload_persistent_f32(sc.base_density.data(), sc.base_density.size(), error);
-    print_ixs_ = gpu_->upload_persistent_f32(sc.illum_x_sens.data(), sc.illum_x_sens.size(), error);
-    if (!print_chd_ || !print_base_ || !print_ixs_) return false;
+        const SpectralConstants& sc = print_constants_.spectral;
+        if (!print_chd_) {
+            print_chd_ = gpu_->upload_persistent_f32(
+                sc.channel_density.data(), sc.channel_density.size(), error);
+        }
+        if (!print_base_) {
+            print_base_ = gpu_->upload_persistent_f32(
+                sc.base_density.data(), sc.base_density.size(), error);
+        }
+        print_ixs_ = gpu_->upload_persistent_f32(
+            sc.illum_x_sens.data(), sc.illum_x_sens.size(), error);
+        if (!print_chd_ || !print_base_ || !print_ixs_) return false;
 
-    for (int c = 0; c < 3; ++c) {
-        print_gain_[c] = print_constants_.gain[c];
-        print_offset_[c] = print_constants_.offset[c];
+        for (int c = 0; c < 3; ++c) {
+            print_gain_[c] = print_constants_.gain[c];
+            print_offset_[c] = print_constants_.offset[c];
+        }
+        log_raw_print_black_.assign(print_constants_.log_raw_black, print_constants_.log_raw_black + 3);
+        log_raw_print_white_.assign(print_constants_.log_raw_white, print_constants_.log_raw_white + 3);
+        have_print_references_ = true;
+
+        if (!update_bw_references(error)) return false;
+        cached_bw_gain_ = print_exposure_bw_gain(params_, y_black_, y_white_,
+                                                 black_level_, white_level_);
+        print_constants_key_ = key;
+        print_constants_valid_ = true;
     }
-    log_raw_print_black_.assign(print_constants_.log_raw_black, print_constants_.log_raw_black + 3);
-    log_raw_print_white_.assign(print_constants_.log_raw_white, print_constants_.log_raw_white + 3);
-    have_print_references_ = true;
-
-    if (!update_bw_references(error)) return false;
-    const double bw_gain = print_exposure_bw_gain(params_, y_black_, y_white_,
-                                                  black_level_, white_level_);
     for (int c = 0; c < 3; ++c)
-        print_exposure_gain_[c] = params_.enlarger.print_exposure * bw_gain;
+        print_exposure_gain_[c] = params_.enlarger.print_exposure * cached_bw_gain_;
     return true;
 }
 
@@ -1576,13 +1654,11 @@ bool Pipeline::update_bw_references(std::string& error) {
     // the paper's *raw* curves, then read their Y through the scanner.
     const Profile& print = params_.print;
     const size_t k = print.data.n_exposure;
-    // Read the already-narrowed float32 tables once per update, outside the
-    // two-pixel calculation. Reconstructing from double setup constants would
-    // change the scanner's rounding and the black/white correction.
-    float chd[kNumWavelengths * 3], base[kNumWavelengths], ixs[kNumWavelengths * 3];
-    if (!gpu_->read(baked_.scan_chd.get(), 0, chd, sizeof chd, error) ||
-        !gpu_->read(baked_.scan_base.get(), 0, base, sizeof base, error) ||
-        !gpu_->read(baked_.scan_ixs.get(), 0, ixs, sizeof ixs, error)) return false;
+    // Use the host-cached float32 copies of the baked scanner tables (exact same
+    // float32 narrowing as the device buffers) with zero GPU readback stalls.
+    const float* chd = scan_chd_host_;
+    const float* base = scan_base_host_;
+    const float* ixs = scan_ixs_host_;
     auto develop_and_y = [&](const Vec& log_raw) -> double {
         double cmy[3];
         for (int c = 0; c < 3; ++c) {
@@ -1837,12 +1913,15 @@ bool Pipeline::node_cctf(const Image& in, Image& out, std::string& error) {
 // (AGENTS.md trap 5, `mx.eval` at node boundaries).
 #define SPK_NODE(call)                                                     \
     do {                                                                   \
-        if (progress_ && progress_->cancelled) {                           \
+        if (progress_ && progress_->is_cancelled()) {                      \
             error = "render cancelled";                                    \
             return false;                                                  \
         }                                                                  \
         if (!(call)) return false;                                         \
-        if (!gpu_->flush(error)) return false;                             \
+        if ((progress_ && progress_->detailed) ||                          \
+            gpu_->pool_stats().pending_bytes >= (64u << 20)) {             \
+            if (!gpu_->flush(error)) return false;                         \
+        }                                                                  \
     } while (0)
 
 // The film side, split at the one place RFC-020 §4's strips can cut it: the
@@ -2154,7 +2233,16 @@ std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h) const {
 bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
-    if (progress_) { progress_->total_nodes = node_count_; progress_->fired = 0; }
+    if (progress_) {
+        if (progress_->lock) {
+            std::lock_guard<std::mutex> lk(*progress_->lock);
+            progress_->total_nodes = node_count_;
+            progress_->fired = 0;
+        } else {
+            progress_->total_nodes = node_count_;
+            progress_->fired = 0;
+        }
+    }
     last_ae_ev_.reset();
 
     Image cur;
@@ -2358,7 +2446,16 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
                                std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
     progress_ = progress;
-    if (progress_) { progress_->total_nodes = node_count_; progress_->fired = 0; }
+    if (progress_) {
+        if (progress_->lock) {
+            std::lock_guard<std::mutex> lk(*progress_->lock);
+            progress_->total_nodes = node_count_;
+            progress_->fired = 0;
+        } else {
+            progress_->total_nodes = node_count_;
+            progress_->fired = 0;
+        }
+    }
     last_ae_ev_.reset();
 
     Image cur;
@@ -2420,7 +2517,14 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
     const bool ok = print_segment(cmy, out, error);
     release_contrast_mask();
     if (!ok) return false;
-    if (progress_) progress_->done = true;
+    if (progress_) {
+        if (progress_->lock) {
+            std::lock_guard<std::mutex> lk(*progress_->lock);
+            progress_->done = true;
+        } else {
+            progress_->done = true;
+        }
+    }
     progress_ = nullptr;
     return true;
 }
@@ -2445,7 +2549,16 @@ bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progres
                                        error);
     release_contrast_mask();
     if (!ok) return false;
-    if (progress_) { progress_->strips.push_back(std::move(report)); progress_->done = true; }
+    if (progress_) {
+        if (progress_->lock) {
+            std::lock_guard<std::mutex> lk(*progress_->lock);
+            progress_->strips.push_back(std::move(report));
+            progress_->done = true;
+        } else {
+            progress_->strips.push_back(std::move(report));
+            progress_->done = true;
+        }
+    }
     progress_ = nullptr;
     out = chain.cur;
     return true;

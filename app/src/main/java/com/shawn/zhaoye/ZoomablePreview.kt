@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.engawapg.lib.zoomable.rememberZoomState
@@ -45,9 +46,13 @@ fun ZoomablePreview(
     onScaleChanged: (Float) -> Unit = {},
 ) {
     var showingPressedOriginal by remember { mutableStateOf(false) }
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = rememberZhaoyeHaptics()
     val zoomState = rememberZoomState(maxScale = 8f)
+    val mainImage = remember(bitmap) { bitmap.asImageBitmap() }
+    val originalImage = remember(originalBitmap) { originalBitmap?.asImageBitmap() }
+    val longPressImage = remember(longPressBitmap) { longPressBitmap?.asImageBitmap() }
     LaunchedEffect(bitmap) {
         zoomState.setContentSize(Size(bitmap.width.toFloat(), bitmap.height.toFloat()))
     }
@@ -63,8 +68,9 @@ fun ZoomablePreview(
                 onLongPress = {
                     if (longPressBitmap != null) {
                         haptics.perform(HapticCue.LongPress)
+                        longPressJob?.cancel()
                         showingPressedOriginal = true
-                        scope.launch {
+                        longPressJob = scope.launch {
                             delay(1400)
                             showingPressedOriginal = false
                         }
@@ -82,22 +88,22 @@ fun ZoomablePreview(
             ),
     ) {
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = mainImage,
             contentDescription = "冲印预览，可双指缩放和拖动",
             contentScale = ContentScale.Fit,
             colorFilter = colorFilter,
             modifier = Modifier.fillMaxSize(),
         )
         AnimatedVisibility(
-            visible = originalBitmap != null && compareProgress != null,
+            visible = originalImage != null && compareProgress != null,
             enter = fadeIn(tween(140)),
             exit = fadeOut(tween(100)),
         ) {
-            val source = originalBitmap ?: return@AnimatedVisibility
+            val source = originalImage ?: return@AnimatedVisibility
             val fraction = (compareProgress ?: 0f).coerceIn(0f, 1f)
             Box(Modifier.fillMaxSize()) {
                 Image(
-                    bitmap = source.asImageBitmap(),
+                    bitmap = source,
                     contentDescription = "原图对比",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
@@ -124,13 +130,13 @@ fun ZoomablePreview(
             }
         }
         AnimatedVisibility(
-            visible = showingPressedOriginal && longPressBitmap != null,
+            visible = showingPressedOriginal && longPressImage != null,
             enter = fadeIn(tween(130)),
             exit = fadeOut(tween(100)),
         ) {
-            val source = longPressBitmap ?: return@AnimatedVisibility
+            val source = longPressImage ?: return@AnimatedVisibility
             Image(
-                bitmap = source.asImageBitmap(),
+                bitmap = source,
                 contentDescription = "按住查看原图",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),

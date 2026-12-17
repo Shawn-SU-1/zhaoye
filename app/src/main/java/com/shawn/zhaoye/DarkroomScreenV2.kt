@@ -1,10 +1,13 @@
 package com.shawn.zhaoye
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
@@ -41,9 +44,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +84,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -187,223 +193,271 @@ fun DarkroomScreenV2(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Ink)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        V2Header()
+        val isWidePane = maxWidth >= 600.dp
+        val sideDockWidth = if (maxWidth >= 820.dp) 360.dp else 300.dp
 
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0A0908))
-                .border(1.dp, Color(0xFF2A241E), RoundedCornerShape(14.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            val bitmap = vm.preview
-            val comparisonReady = !vm.overscanOn || vm.comparisonPreview != null
-            val phase = when {
-                bitmap != null -> CanvasPhase.Ready
-                vm.busy || vm.hasFrame -> CanvasPhase.Loading
-                else -> CanvasPhase.Empty
-            }
-            AnimatedContent(
-                targetState = phase,
-                transitionSpec = {
-                    (
-                        fadeIn(tween(220, delayMillis = 30)) +
-                            scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.985f)
-                        ) togetherWith (
-                        fadeOut(tween(150)) +
-                            scaleOut(tween(150, easing = FastOutSlowInEasing), targetScale = 1.008f)
-                        )
-                },
-                label = "darkroom-canvas",
-            ) { state ->
-                when (state) {
-                    CanvasPhase.Ready -> {
-                        val readyBitmap = vm.preview
-                        if (readyBitmap != null) {
-                            val previewBitmap = if (comparing && vm.overscanOn) {
-                                vm.comparisonPreview ?: readyBitmap
-                            } else {
-                                vm.inspectionPreview ?: readyBitmap
+        @Composable
+        fun PreviewPane(modifier: Modifier) {
+            Column(modifier) {
+                V2Header()
+
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0A0908))
+                        .border(1.dp, Color(0xFF2A241E), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bitmap = vm.preview
+                    val comparisonReady = !vm.overscanOn || vm.comparisonPreview != null
+                    val phase = when {
+                        bitmap != null -> CanvasPhase.Ready
+                        vm.busy || vm.hasFrame -> CanvasPhase.Loading
+                        else -> CanvasPhase.Empty
+                    }
+                    AnimatedContent(
+                        targetState = phase,
+                        transitionSpec = {
+                            (
+                                fadeIn(tween(220, delayMillis = 30)) +
+                                    scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.985f)
+                                ) togetherWith (
+                                fadeOut(tween(150)) +
+                                    scaleOut(tween(150, easing = FastOutSlowInEasing), targetScale = 1.008f)
+                                )
+                        },
+                        label = "darkroom-canvas",
+                    ) { state ->
+                        when (state) {
+                            CanvasPhase.Ready -> {
+                                val readyBitmap = vm.preview
+                                if (readyBitmap != null) {
+                                    val previewBitmap = if (comparing && vm.overscanOn) {
+                                        vm.comparisonPreview ?: readyBitmap
+                                    } else {
+                                        vm.inspectionPreview ?: readyBitmap
+                                    }
+                                    ZoomablePreview(
+                                        bitmap = previewBitmap,
+                                        originalBitmap = vm.originalPreview.takeIf {
+                                            comparing && comparisonReady
+                                        },
+                                        compareProgress = compareProgress.takeIf {
+                                            comparing && comparisonReady
+                                        },
+                                        longPressBitmap = vm.originalPreview,
+                                        colorFilter = null,
+                                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                                        onScaleChanged = { zoomScale = it },
+                                    )
+                                }
                             }
-                            ZoomablePreview(
-                                bitmap = previewBitmap,
-                                originalBitmap = vm.originalPreview.takeIf {
-                                    comparing && comparisonReady
+                            CanvasPhase.Loading -> DarkroomLoading()
+                            CanvasPhase.Empty -> {
+                                EmptyDarkroom(vm, openGallery) { pickFile.launch(arrayOf("*/*")) }
+                            }
+                        }
+                    }
+
+                    AnimatedContent(
+                        targetState = vm.busy && bitmap != null,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
+                        transitionSpec = {
+                            (
+                                fadeIn(tween(130)) +
+                                    slideInVertically(tween(160), initialOffsetY = { -it / 4 })
+                                ) togetherWith (
+                                fadeOut(tween(100)) +
+                                    slideOutVertically(tween(120), targetOffsetY = { -it / 5 })
+                                )
+                        },
+                        label = "busy-badge-visibility",
+                    ) { visible ->
+                        if (visible) BusyBadge(scrubbing = vm.isScrubbing)
+                        else Spacer(Modifier.size(0.dp))
+                    }
+
+                    if (bitmap != null) {
+                        Text(
+                            if (vm.film.positive) "${vm.film.name} · 直接扫描"
+                            else "${vm.film.name} · ${vm.paper.name}",
+                            color = Color(0xFFD9D2C6),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xB3080707))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                        if (!comparing) {
+                            Text(
+                                if (zoomScale > 1.01f) {
+                                    String.format(Locale.US, "%.1f× · 双击继续", zoomScale)
+                                } else {
+                                    "双指缩放 · 双击放大"
                                 },
-                                compareProgress = compareProgress.takeIf {
-                                    comparing && comparisonReady
-                                },
-                                longPressBitmap = vm.originalPreview,
-                                colorFilter = null,
-                                modifier = Modifier.fillMaxSize().padding(6.dp),
-                                onScaleChanged = { zoomScale = it },
+                                color = Color(0xFFBDB4A8),
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xA6080707))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        } else if (comparisonReady) {
+                            CompareLabel("原图", Alignment.TopStart)
+                            CompareLabel("成片", Alignment.TopEnd)
+                        } else {
+                            Text(
+                                if (vm.comparisonLoading) "正在准备无片边对比…" else "对比准备失败",
+                                color = Amber,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(10.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xC4080707))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
                     }
-                    CanvasPhase.Loading -> DarkroomLoading()
-                    CanvasPhase.Empty -> {
-                        EmptyDarkroom(vm, openGallery) { pickFile.launch(arrayOf("*/*")) }
+                }
+
+                if (comparing && vm.originalPreview != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("原图", color = Faint, fontSize = 10.sp)
+                        Slider(
+                            value = compareProgress,
+                            onValueChange = {
+                                val bucket = (it * 2f).roundToInt()
+                                if (bucket != compareHapticBucket) {
+                                    haptics.perform(HapticCue.Detent)
+                                    compareHapticBucket = bucket
+                                }
+                                compareProgress = it
+                            },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Amber,
+                                activeTrackColor = Amber,
+                                inactiveTrackColor = Color(0xFF332C25),
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .padding(horizontal = 8.dp),
+                        )
+                        Text("成片", color = Faint, fontSize = 10.sp)
                     }
                 }
-            }
 
-            AnimatedContent(
-                targetState = vm.busy && bitmap != null,
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-                transitionSpec = {
-                    (
-                        fadeIn(tween(130)) +
-                            slideInVertically(tween(160), initialOffsetY = { -it / 4 })
-                        ) togetherWith (
-                        fadeOut(tween(100)) +
-                            slideOutVertically(tween(120), targetOffsetY = { -it / 5 })
-                        )
-                },
-                label = "busy-badge-visibility",
-            ) { visible ->
-                if (visible) BusyBadge(scrubbing = vm.isScrubbing)
-                else Spacer(Modifier.size(0.dp))
-            }
-
-            if (bitmap != null) {
-                Text(
-                    if (vm.film.positive) "${vm.film.name} · 直接扫描"
-                    else "${vm.film.name} · ${vm.paper.name}",
-                    color = Color(0xFFD9D2C6),
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                AnimatedContent(
+                    targetState = vm.status to vm.statusIsError,
+                    transitionSpec = {
+                        (
+                            fadeIn(tween(150)) +
+                                slideInVertically(tween(160), initialOffsetY = { it / 3 })
+                            ) togetherWith (
+                            fadeOut(tween(100)) +
+                                slideOutVertically(tween(120), targetOffsetY = { -it / 4 })
+                            )
+                    },
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xB3080707))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-                if (!comparing) {
+                        .fillMaxWidth()
+                        .heightIn(min = 34.dp),
+                    label = "status-line",
+                ) { (text, isError) ->
                     Text(
-                        if (zoomScale > 1.01f) {
-                            String.format(Locale.US, "%.1f× · 双击继续", zoomScale)
-                        } else {
-                            "双指缩放 · 双击放大"
-                        },
-                        color = Color(0xFFBDB4A8),
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xA6080707))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                } else if (comparisonReady) {
-                    CompareLabel("原图", Alignment.TopStart)
-                    CompareLabel("成片", Alignment.TopEnd)
-                } else {
-                    Text(
-                        if (vm.comparisonLoading) "正在准备无片边对比…" else "对比准备失败",
-                        color = Amber,
+                        text,
+                        color = if (isError) SafeRed else Faint,
                         fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xC4080707))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 5.dp),
+                    )
+                }
+
+                if (isWidePane) {
+                    V2BottomNavigation(
+                        canUseImage = vm.hasFrame,
+                        canCompare = vm.hasFrame && vm.originalPreview != null,
+                        comparing = comparing,
+                        onOpen = openGallery,
+                        onOriginal = { comparing = !comparing },
+                        onSave = { exportTarget = ExportTarget.Gallery },
+                        onShare = { exportTarget = ExportTarget.Share },
+                        onSettings = onSettings,
                     )
                 }
             }
         }
 
-        if (comparing && vm.originalPreview != null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("原图", color = Faint, fontSize = 10.sp)
-                Slider(
-                    value = compareProgress,
-                    onValueChange = {
-                        val bucket = (it * 2f).roundToInt()
-                        if (bucket != compareHapticBucket) {
-                            haptics.perform(HapticCue.Detent)
-                            compareHapticBucket = bucket
-                        }
-                        compareProgress = it
-                    },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Amber,
-                        activeTrackColor = Amber,
-                        inactiveTrackColor = Color(0xFF332C25),
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .padding(horizontal = 8.dp),
+        if (isWidePane) {
+            Row(Modifier.fillMaxSize()) {
+                PreviewPane(Modifier.weight(1f).fillMaxHeight())
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .background(Color(0xFF2A241E)),
                 )
-                Text("成片", color = Faint, fontSize = 10.sp)
+                EditorDock(
+                    vm = vm,
+                    group = group,
+                    enabled = vm.hasFrame,
+                    onGroup = { group = it },
+                    onFilm = { picking = V2Picker.Film },
+                    onPaper = { picking = V2Picker.Paper },
+                    modifier = Modifier.width(sideDockWidth).fillMaxHeight(),
+                    showTopDivider = false,
+                )
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                PreviewPane(Modifier.fillMaxWidth().weight(1f))
+                EditorDock(
+                    vm = vm,
+                    group = group,
+                    enabled = vm.hasFrame,
+                    onGroup = { group = it },
+                    onFilm = { picking = V2Picker.Film },
+                    onPaper = { picking = V2Picker.Paper },
+                    modifier = Modifier.fillMaxWidth().height(270.dp),
+                    showTopDivider = true,
+                )
+                V2BottomNavigation(
+                    canUseImage = vm.hasFrame,
+                    canCompare = vm.hasFrame && vm.originalPreview != null,
+                    comparing = comparing,
+                    onOpen = openGallery,
+                    onOriginal = { comparing = !comparing },
+                    onSave = { exportTarget = ExportTarget.Gallery },
+                    onShare = { exportTarget = ExportTarget.Share },
+                    onSettings = onSettings,
+                )
             }
         }
-
-        AnimatedContent(
-            targetState = vm.status to vm.statusIsError,
-            transitionSpec = {
-                (
-                    fadeIn(tween(150)) +
-                        slideInVertically(tween(160), initialOffsetY = { it / 3 })
-                    ) togetherWith (
-                    fadeOut(tween(100)) +
-                        slideOutVertically(tween(120), targetOffsetY = { -it / 4 })
-                    )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 34.dp),
-            label = "status-line",
-        ) { (text, isError) ->
-            Text(
-                text,
-                color = if (isError) SafeRed else Faint,
-                fontSize = 11.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
-            )
-        }
-
-        EditorDock(
-            vm = vm,
-            group = group,
-            enabled = vm.hasFrame,
-            onGroup = { group = it },
-            onFilm = { picking = V2Picker.Film },
-            onPaper = { picking = V2Picker.Paper },
-        )
-        V2BottomNavigation(
-            canUseImage = vm.hasFrame,
-            canCompare = vm.hasFrame && vm.originalPreview != null,
-            comparing = comparing,
-            onOpen = openGallery,
-            onOriginal = { comparing = !comparing },
-            onSave = { exportTarget = ExportTarget.Gallery },
-            onShare = { exportTarget = ExportTarget.Share },
-            onSettings = onSettings,
-        )
     }
 
     exportTarget?.let { target ->
@@ -511,16 +565,17 @@ private fun EditorDock(
     onGroup: (Int) -> Unit,
     onFilm: () -> Unit,
     onPaper: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth().height(270.dp),
+    showTopDivider: Boolean = true,
 ) {
     val groups = listOf("光影", "质感", "胶片", "片边")
     val haptics = rememberZhaoyeHaptics()
     Column(
-        Modifier
-            .fillMaxWidth()
-            .height(270.dp)
-            .background(Color(0xFF100E0C)),
+        modifier.background(Color(0xFF100E0C)),
     ) {
-        HorizontalDivider(color = Color(0xFF2A241E))
+        if (showTopDivider) {
+            HorizontalDivider(color = Color(0xFF2A241E))
+        }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -576,13 +631,14 @@ private fun EditorDock(
         ) {
             when (group) {
                 0 -> {
-                    DockHeading("基础影调", onReset = vm::resetLook)
+                    DockHeading("基础影调", enabled = enabled, onReset = vm::resetLook)
                     ParamSlider(
                         "曝光", vm.exposure, -2f..2f,
                         String.format(Locale.US, "%+.1f EV", vm.exposure),
                         onChange = { v -> vm.updateLive { vm.exposure = v } },
                         onFinished = vm::finishAdjustment,
                         resetValue = 0f,
+                        enabled = enabled,
                     )
                     ParamSlider(
                         "M 滤色（洋红）", vm.mFilter, -1f..1f,
@@ -590,6 +646,7 @@ private fun EditorDock(
                         onChange = { v -> vm.updateLive { vm.mFilter = v } },
                         onFinished = vm::finishAdjustment,
                         resetValue = 0f,
+                        enabled = enabled,
                     )
                     ParamSlider(
                         "Y 滤色（黄）", vm.yFilter, -1f..1f,
@@ -597,6 +654,7 @@ private fun EditorDock(
                         onChange = { v -> vm.updateLive { vm.yFilter = v } },
                         onFinished = vm::finishAdjustment,
                         resetValue = 0f,
+                        enabled = enabled,
                     )
                 }
                 1 -> {
@@ -606,6 +664,7 @@ private fun EditorDock(
                         onChange = { v -> vm.updateLive { vm.grain = v } },
                         onFinished = vm::finishAdjustment,
                         resetValue = 0.35f,
+                        enabled = enabled,
                     )
                     ParamSlider(
                         "光晕", vm.halation, 0f..1f,
@@ -613,9 +672,14 @@ private fun EditorDock(
                         onChange = { v -> vm.updateLive { vm.halation = v } },
                         onFinished = vm::finishAdjustment,
                         resetValue = 0.45f,
+                        enabled = enabled,
                     )
                     Text(
-                        "拖动时保留上一帧，松手后由真实光谱引擎重绘。",
+                        if (vm.realtimePreviewEnabled) {
+                            "拖动时使用 800px 实时冲印，松手后自动补全正式预览。"
+                        } else {
+                            "实时预览已关闭：拖动时保留上一帧，松手后由真实光谱引擎重绘。"
+                        },
                         color = Faint,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(top = 8.dp),
@@ -883,7 +947,7 @@ private fun V2NavItem(
 }
 
 @Composable
-private fun DockHeading(text: String, onReset: (() -> Unit)? = null) {
+private fun DockHeading(text: String, enabled: Boolean = true, onReset: (() -> Unit)? = null) {
     val haptics = rememberZhaoyeHaptics()
     Row(
         Modifier.fillMaxWidth(),
@@ -894,10 +958,10 @@ private fun DockHeading(text: String, onReset: (() -> Unit)? = null) {
         if (onReset != null) {
             Text(
                 "重置",
-                color = Faint,
+                color = if (enabled) Faint else Color(0xFF4C453F),
                 fontSize = 10.sp,
                 modifier = Modifier
-                    .clickable {
+                    .clickable(enabled = enabled) {
                         haptics.perform(HapticCue.Selection)
                         onReset()
                     }
@@ -1207,7 +1271,15 @@ private fun exportEstimateDetail(estimate: ExportEstimate): String {
 
 @Composable
 private fun ExportProgressDialog(progress: ExportProgressUi) {
+    val context = LocalContext.current
     val haptics = rememberZhaoyeHaptics()
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
     val animated by animateFloatAsState(
         targetValue = progress.percent / 100f,
         animationSpec = tween(260),
@@ -1417,4 +1489,10 @@ private fun ExportSizeChip(
             modifier = Modifier.padding(top = 2.dp),
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

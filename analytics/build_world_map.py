@@ -80,7 +80,12 @@ def main() -> None:
         geometry = feature.get("geometry") or {}
         kind = geometry.get("type")
         coordinates = geometry.get("coordinates") or []
-        polygons = [coordinates] if kind == "Polygon" else coordinates
+        if kind == "Polygon":
+            polygons = [coordinates]
+        elif kind == "MultiPolygon":
+            polygons = coordinates
+        else:
+            continue
         for polygon in polygons:
             for ring in polygon:
                 path = ring_path(ring)

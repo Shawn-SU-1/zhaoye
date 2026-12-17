@@ -21,8 +21,8 @@ android {
         applicationId = "com.shawn.zhaoye"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.2.5"
+        versionCode = 49
+        versionName = "0.2.6"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -76,4 +76,5 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("net.engawapg.lib:zoomable:2.9.0")
+    testImplementation(libs.junit)
 }

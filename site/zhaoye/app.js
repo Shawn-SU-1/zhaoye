@@ -1,8 +1,8 @@
 const fallback = {
-  version: "0.2.5",
-  sha256: "fd2bf48e199d2c41976b82438fbf387da03c875010f6250c6c51c6c599996258",
-  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.5",
-  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.5/Zhaoye-0.2.5-arm64-v8a.apk",
+  version: "0.2.6",
+  sha256: "e5dd902ec9e9148d3ccc1ad64a115fe64127cd3af97a3ac606d9ff6cab3bc979",
+  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.6",
+  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6/Zhaoye-0.2.6-arm64-v8a.apk",
   domestic_url: "https://wwbjy.lanzouv.com/b0hebl34b",
   domestic_password: "23nt",
   baidu_url: "https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec",
@@ -13,7 +13,9 @@ const fallback = {
 
 const versionBadge = document.querySelector("#version-badge");
 const lanzouLink = document.querySelector("#lanzou-link");
+const lanzouPassword = document.querySelector("#lanzou-password");
 const baiduLink = document.querySelector("#baidu-link");
+const baiduPassword = document.querySelector("#baidu-password");
 const githubRelease = document.querySelector("#github-release");
 const hashValue = document.querySelector("#sha256");
 const copyHash = document.querySelector("#copy-hash");
@@ -100,16 +102,20 @@ fetch("update.json", { cache: "no-store" })
   .then((response) => response.ok ? response.json() : Promise.reject())
   .then((data) => {
     const version = data.version || fallback.version;
-    versionBadge.textContent = `v${version}`;
-    lanzouLink.href = data.domestic_url || fallback.domestic_url;
-    baiduLink.href = data.baidu_url || fallback.baidu_url;
-    githubRelease.href = data.github_apk_url || data.github_release_url || fallback.github_apk_url;
-    hashValue.textContent = data.sha256 || fallback.sha256;
-    cachedStars = Number(data.stargazers_count ?? cachedStars);
+    if (versionBadge) versionBadge.textContent = `v${version}`;
+    if (lanzouLink) lanzouLink.href = data.domestic_url || fallback.domestic_url;
+    if (lanzouPassword) lanzouPassword.textContent = data.domestic_password || fallback.domestic_password;
+    if (baiduLink) baiduLink.href = data.baidu_url || fallback.baidu_url;
+    if (baiduPassword) baiduPassword.textContent = data.baidu_password || fallback.baidu_password;
+    if (githubRelease) githubRelease.href = data.github_apk_url || data.github_release_url || fallback.github_apk_url;
+    if (hashValue) hashValue.textContent = data.sha256 || fallback.sha256;
+    if (typeof data.stargazers_count === "number" && Number.isFinite(data.stargazers_count)) {
+      cachedStars = data.stargazers_count;
+    }
     if (!liveStars) showStars(cachedStars, false);
   })
   .catch(() => {
-    versionBadge.textContent = `v${fallback.version}`;
+    if (versionBadge) versionBadge.textContent = `v${fallback.version}`;
   });
 
 copyHash?.addEventListener("click", async () => {
@@ -179,6 +185,7 @@ function releaseCard(release, index) {
 
 let cards = [];
 let currentIndex = 0;
+let changelogScrollFrame = 0;
 
 function stepWidth() {
   if (!cards.length) return 0;
@@ -186,18 +193,58 @@ function stepWidth() {
 }
 
 function setIndex(index, behavior = "smooth") {
+  if (!cards.length) return;
   currentIndex = Math.max(0, Math.min(index, cards.length - 1));
-  track.scrollTo({ left: currentIndex * stepWidth(), behavior });
+  track?.scrollTo({ left: currentIndex * stepWidth(), behavior });
   updateControls();
 }
 
 function updateControls() {
-  position.textContent = `${currentIndex + 1} / ${cards.length}`;
-  previous.disabled = currentIndex === 0;
-  next.disabled = currentIndex === cards.length - 1;
+  if (!cards.length) {
+    if (position) position.textContent = "0 / 0";
+    if (previous) previous.disabled = true;
+    if (next) next.disabled = true;
+    return;
+  }
+  const step = stepWidth();
+  if (!step || !track) return;
+  if (position) position.textContent = `${currentIndex + 1} / ${cards.length}`;
+  if (previous) previous.disabled = currentIndex === 0;
+  if (next) next.disabled = currentIndex === cards.length - 1;
+  // Batch all layout reads before mutating card styles to prevent layout thrashing.
   const origin = track.getBoundingClientRect().left;
+  const offsets = cards.map((card) => Math.max(0, (card.getBoundingClientRect().left - origin) / step));
   cards.forEach((card, index) => {
-    const offset = Math.max(0, (card.getBoundingClientRect().left - origin) / stepWidth());
+    const offset = offsets[index];
+    card.style.opacity = String(Math.max(0.22, 1 - offset * 0.2));
+    card.style.filter = `blur(${Math.min(3.6, offset * 0.9).toFixed(2)}px)`;
+    card.style.transform = `scale(${Math.max(0.94, 1 - offset * 0.025)})`;
+    card.classList.toggle("is-current", index === currentIndex);
+  });
+}
+
+function syncChangelogScroll() {
+  changelogScrollFrame = 0;
+  if (!cards.length || !track) return;
+  const step = stepWidth();
+  if (!step) return;
+  const origin = track.getBoundingClientRect().left;
+  const lefts = cards.map((card) => card.getBoundingClientRect().left);
+  let nextIndex = 0;
+  let nearest = Number.POSITIVE_INFINITY;
+  lefts.forEach((left, index) => {
+    const distance = Math.abs(left - origin);
+    if (distance < nearest) {
+      nearest = distance;
+      nextIndex = index;
+    }
+  });
+  currentIndex = nextIndex;
+  if (position) position.textContent = `${currentIndex + 1} / ${cards.length}`;
+  if (previous) previous.disabled = currentIndex === 0;
+  if (next) next.disabled = currentIndex === cards.length - 1;
+  cards.forEach((card, index) => {
+    const offset = Math.max(0, (lefts[index] - origin) / step);
     card.style.opacity = String(Math.max(0.22, 1 - offset * 0.2));
     card.style.filter = `blur(${Math.min(3.6, offset * 0.9).toFixed(2)}px)`;
     card.style.transform = `scale(${Math.max(0.94, 1 - offset * 0.025)})`;
@@ -208,34 +255,23 @@ function updateControls() {
 fetch("changelog.json", { cache: "no-store" })
   .then((response) => response.ok ? response.json() : Promise.reject())
   .then((releases) => {
-    const ordered = [...releases].sort((a, b) => isNewer(a.version, b.version) ? -1 : 1);
+    const ordered = [...releases].sort((a, b) =>
+      isNewer(a.version, b.version) ? -1 : isNewer(b.version, a.version) ? 1 : 0);
     track.replaceChildren(...ordered.map(releaseCard));
     cards = [...track.querySelectorAll(".release-card")];
     updateControls();
   })
   .catch(() => {
+    cards = [];
     track.innerHTML = '<article class="release-card release-loading">更新记录暂时不可用</article>';
+    updateControls();
   });
 
 previous?.addEventListener("click", () => setIndex(currentIndex - 1));
 next?.addEventListener("click", () => setIndex(currentIndex + 1));
 track?.addEventListener("scroll", () => {
-  const step = stepWidth();
-  if (!step) return;
-  const origin = track.getBoundingClientRect().left;
-  let nextIndex = 0;
-  let nearest = Number.POSITIVE_INFINITY;
-  cards.forEach((card, index) => {
-    const distance = Math.abs(card.getBoundingClientRect().left - origin);
-    if (distance < nearest) {
-      nearest = distance;
-      nextIndex = index;
-    }
-  });
-  if (nextIndex !== currentIndex) {
-    currentIndex = nextIndex;
-  }
-  updateControls();
+  if (changelogScrollFrame) return;
+  changelogScrollFrame = window.requestAnimationFrame(syncChangelogScroll);
 }, { passive: true });
 track?.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft") {
@@ -248,18 +284,25 @@ track?.addEventListener("keydown", (event) => {
 });
 window.addEventListener("resize", () => setIndex(currentIndex, "auto"));
 
-fetch("https://api.github.com/repos/Shawn-SU-1/zhaoye", {
-  headers: { Accept: "application/vnd.github+json" }
-})
-  .then((response) => response.ok ? response.json() : Promise.reject())
-  .then((repo) => {
-    liveStars = true;
-    cachedStars = repo.stargazers_count;
-    showStars(cachedStars, true);
+let githubFallbackTried = false;
+function fetchGithubStarsFallback() {
+  if (liveStars || githubFallbackTried) return;
+  githubFallbackTried = true;
+  fetch("https://api.github.com/repos/Shawn-SU-1/zhaoye", {
+    headers: { Accept: "application/vnd.github+json" }
   })
-  .catch(() => {
-    showStars(cachedStars, false);
-  });
+    .then((response) => response.ok ? response.json() : Promise.reject())
+    .then((repo) => {
+      if (typeof repo.stargazers_count === "number" && Number.isFinite(repo.stargazers_count) && repo.stargazers_count >= 0) {
+        liveStars = true;
+        cachedStars = repo.stargazers_count;
+        showStars(cachedStars, true);
+      }
+    })
+    .catch(() => {
+      if (!liveStars) showStars(cachedStars, false);
+    });
+}
 
 const lightbox = document.querySelector("#photo-lightbox");
 const lightboxImage = document.querySelector("#lightbox-image");
@@ -281,9 +324,11 @@ const galleryPosition = document.querySelector("#gallery-position");
 const galleryProgress = document.querySelector("#gallery-progress");
 const galleryLayout = document.querySelector(".gallery-layout");
 let lightboxTimer = 0;
+let lightboxLoadSeq = 0;
 let lightboxTrigger = null;
 let lightboxPosition = 0;
 let galleryPositionIndex = 0;
+let galleryScrollFrame = 0;
 let lightboxTouchX = null;
 let galleryAutoplayEnabled = true;
 let galleryAutoplayTimer = 0;
@@ -300,15 +345,22 @@ function showLightboxPhoto(position) {
   lightboxPosition = (position + galleryButtons.length) % galleryButtons.length;
   const button = galleryButtons[lightboxPosition];
   const image = button.querySelector("img");
+  const seq = ++lightboxLoadSeq;
+  const finish = () => {
+    if (seq !== lightboxLoadSeq) return;
+    requestAnimationFrame(() => {
+      if (seq === lightboxLoadSeq) lightboxImage.classList.remove("is-changing");
+    });
+  };
   lightboxImage.classList.add("is-changing");
+  lightboxImage.onload = finish;
+  lightboxImage.onerror = finish;
   lightboxImage.src = button.dataset.full;
   lightboxImage.alt = image?.alt || "";
+  if (lightboxImage.complete && lightboxImage.naturalWidth > 0) finish();
   lightboxIndex.textContent =
     `${String(lightboxPosition + 1).padStart(2, "0")} / ${String(galleryButtons.length).padStart(2, "0")}`;
   lightboxName.textContent = photoTitle(button);
-  lightboxImage.onload = () => {
-    requestAnimationFrame(() => lightboxImage.classList.remove("is-changing"));
-  };
   const neighbor = galleryButtons[(lightboxPosition + 1) % galleryButtons.length];
   if (neighbor?.dataset.full) {
     const preload = new Image();
@@ -334,11 +386,14 @@ galleryButtons.forEach((button) => {
 
 function closeLightbox() {
   window.clearTimeout(lightboxTimer);
+  lightboxLoadSeq += 1;
+  lightboxImage.onload = null;
+  lightboxImage.onerror = null;
   lightbox.classList.remove("is-open");
   document.body.style.overflow = "";
   lightboxTimer = window.setTimeout(() => {
     lightbox.hidden = true;
-    lightboxImage.src = "";
+    lightboxImage.removeAttribute("src");
     lightboxImage.classList.remove("is-changing");
     lightboxTrigger?.focus();
     scheduleGalleryAutoplay();
@@ -446,19 +501,22 @@ galleryGrid?.addEventListener("pointerdown", clearGalleryAutoplay);
 galleryGrid?.addEventListener("pointerup", () => scheduleGalleryAutoplay(2_500));
 galleryGrid?.addEventListener("pointercancel", () => scheduleGalleryAutoplay(2_500));
 galleryGrid?.addEventListener("scroll", () => {
-  if (!gallerySlides.length) return;
-  let nextIndex = 0;
-  let nearest = Number.POSITIVE_INFINITY;
-  gallerySlides.forEach((slide, index) => {
-    const distance = Math.abs(
-      slide.offsetLeft - gallerySlides[0].offsetLeft - galleryGrid.scrollLeft,
-    );
-    if (distance < nearest) {
-      nearest = distance;
-      nextIndex = index;
-    }
+  if (!gallerySlides.length || galleryScrollFrame) return;
+  galleryScrollFrame = window.requestAnimationFrame(() => {
+    galleryScrollFrame = 0;
+    const baseLeft = gallerySlides[0].offsetLeft;
+    const scrollLeft = galleryGrid.scrollLeft;
+    let nextIndex = 0;
+    let nearest = Number.POSITIVE_INFINITY;
+    gallerySlides.forEach((slide, index) => {
+      const distance = Math.abs(slide.offsetLeft - baseLeft - scrollLeft);
+      if (distance < nearest) {
+        nearest = distance;
+        nextIndex = index;
+      }
+    });
+    if (nextIndex !== galleryPositionIndex) updateGalleryPosition(nextIndex, "none");
   });
-  if (nextIndex !== galleryPositionIndex) updateGalleryPosition(nextIndex, "none");
 }, { passive: true });
 window.addEventListener("resize", () => updateGalleryPosition(galleryPositionIndex, "none"));
 document.addEventListener("visibilitychange", () => {
@@ -579,11 +637,19 @@ function mergeLocations(rawLocations) {
       });
       continue;
     }
+    const prevWeight = Math.max(1, current.visits);
+    const addWeight = Math.max(1, visits);
     current.visits += visits;
     current.visitors += visitors;
     if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      current.lat = (current.lat + lat) / 2;
-      current.lon = (current.lon + lon) / 2;
+      if (Number.isFinite(current.lat) && Number.isFinite(current.lon)) {
+        const totalWeight = prevWeight + addWeight;
+        current.lat = (current.lat * prevWeight + lat * addWeight) / totalWeight;
+        current.lon = (current.lon * prevWeight + lon * addWeight) / totalWeight;
+      } else {
+        current.lat = lat;
+        current.lon = lon;
+      }
     }
   }
   return [...merged.values()].sort((a, b) =>
@@ -591,10 +657,13 @@ function mergeLocations(rawLocations) {
 }
 
 function renderStats(data) {
-  const githubStars = Number(data.github_stars);
-  if (Number.isFinite(githubStars) && githubStars >= 0) {
+  if (
+    typeof data.github_stars === "number" &&
+    Number.isFinite(data.github_stars) &&
+    data.github_stars >= 0
+  ) {
     liveStars = true;
-    cachedStars = githubStars;
+    cachedStars = data.github_stars;
     showStars(cachedStars, true);
   }
   statViews.textContent = numberFormat.format(data.views || 0);
@@ -642,16 +711,22 @@ function renderStats(data) {
   }
 }
 
+let lastStatsRefreshAt = 0;
+
 async function refreshStats() {
+  lastStatsRefreshAt = Date.now();
   try {
     const response = await fetch("/api/zhaoye/stats", {
       cache: "no-store",
       credentials: "same-origin",
     });
-    if (!response.ok) return;
-    renderStats(await response.json());
+    if (response.ok) {
+      renderStats(await response.json());
+    }
   } catch {
     // Analytics is non-essential and must never interrupt the page.
+  } finally {
+    if (!liveStars) fetchGithubStarsFallback();
   }
 }
 
@@ -696,4 +771,11 @@ consentSettings?.addEventListener("click", () => {
 });
 
 refreshStats();
-window.setInterval(refreshStats, 60_000);
+window.setInterval(() => {
+  if (!document.hidden) refreshStats();
+}, 60_000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - lastStatsRefreshAt >= 60_000) {
+    refreshStats();
+  }
+});

@@ -7,10 +7,22 @@ const guideLightboxNext = document.querySelector(".lightbox-next");
 const guideLightboxIndex = document.querySelector("#lightbox-index");
 const guideLightboxName = document.querySelector("#lightbox-name");
 const guideNav = document.querySelector(".nav");
+const guideVersion = document.querySelector("#guide-version");
+const guideReduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 let guideShotIndex = 0;
 let guideTrigger = null;
 let guideCloseTimer = 0;
+let guideLoadSeq = 0;
 let guideTouchX = null;
+
+if (guideVersion) {
+  fetch("../../update.json", { cache: "no-store" })
+    .then((response) => response.ok ? response.json() : Promise.reject())
+    .then((data) => {
+      if (data.version) guideVersion.textContent = String(data.version);
+    })
+    .catch(() => {});
+}
 
 function guideShotTitle(button) {
   return button.querySelector(":scope > span:not(.guide-screen-media) b")?.textContent
@@ -23,15 +35,22 @@ function showGuideShot(position) {
   guideShotIndex = (position + guideShots.length) % guideShots.length;
   const button = guideShots[guideShotIndex];
   const image = button.querySelector("img");
+  const seq = ++guideLoadSeq;
+  const finish = () => {
+    if (seq !== guideLoadSeq) return;
+    requestAnimationFrame(() => {
+      if (seq === guideLoadSeq) guideLightboxImage.classList.remove("is-changing");
+    });
+  };
   guideLightboxImage.classList.add("is-changing");
+  guideLightboxImage.onload = finish;
+  guideLightboxImage.onerror = finish;
   guideLightboxImage.src = button.dataset.full;
   guideLightboxImage.alt = image?.alt || "";
+  if (guideLightboxImage.complete && guideLightboxImage.naturalWidth > 0) finish();
   guideLightboxIndex.textContent =
     `${String(guideShotIndex + 1).padStart(2, "0")} / ${String(guideShots.length).padStart(2, "0")}`;
   guideLightboxName.textContent = guideShotTitle(button);
-  guideLightboxImage.onload = () => {
-    requestAnimationFrame(() => guideLightboxImage.classList.remove("is-changing"));
-  };
 }
 
 function openGuideShot(button) {
@@ -46,13 +65,18 @@ function openGuideShot(button) {
 }
 
 function closeGuideShot() {
+  window.clearTimeout(guideCloseTimer);
+  guideLoadSeq += 1;
+  guideLightboxImage.onload = null;
+  guideLightboxImage.onerror = null;
   guideLightbox.classList.remove("is-open");
   document.body.style.overflow = "";
   guideCloseTimer = window.setTimeout(() => {
     guideLightbox.hidden = true;
-    guideLightboxImage.src = "";
+    guideLightboxImage.removeAttribute("src");
+    guideLightboxImage.classList.remove("is-changing");
     guideTrigger?.focus();
-  }, 280);
+  }, guideReduceMotion ? 0 : 280);
 }
 
 guideShots.forEach((button) => {

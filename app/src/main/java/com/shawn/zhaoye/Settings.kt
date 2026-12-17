@@ -68,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val GITHUB = "https://github.com/Shawn-SU-1"
 private const val REPO = "https://github.com/Shawn-SU-1/zhaoye"
@@ -213,13 +215,21 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Action("导出日志文件", Modifier.weight(1f)) {
-                    note = share(context, vm)
+                    note = "正在生成诊断日志…"
+                    scope.launch {
+                        val info = vm.engineDiagSnapshot()
+                        note = withContext(Dispatchers.IO) { share(context, info) }
+                    }
                 }
                 Action("复制到剪贴板", Modifier.weight(1f)) {
-                    val text = Diag.snapshot(context, vm.engineForDiag())
-                    val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clip.setPrimaryClip(ClipData.newPlainText("照夜 诊断", text))
-                    note = "已复制 ${text.length} 个字符"
+                    note = "正在收集诊断信息…"
+                    scope.launch {
+                        val info = vm.engineDiagSnapshot()
+                        val text = withContext(Dispatchers.IO) { Diag.snapshot(context, info) }
+                        val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clip.setPrimaryClip(ClipData.newPlainText("照夜 诊断", text))
+                        note = "已复制 ${text.length} 个字符"
+                    }
                 }
             }
             if (note.isNotEmpty()) {
@@ -405,7 +415,7 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
             if (vm.updateMessage.isNotEmpty()) {
                 Text(
                     vm.updateMessage,
-                    color = if (vm.updateMessage.startsWith("检查失败")) SafeRed else Amber,
+                    color = if (vm.updateMessage.startsWith("检查失败") || vm.updateMessage.startsWith("[ZY-")) SafeRed else Amber,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -774,8 +784,8 @@ private fun Chip(label: String, on: Boolean, modifier: Modifier, onClick: () -> 
     )
 }
 
-private fun share(context: Context, vm: DarkroomViewModel): String = runCatching {
-    val file = Diag.write(context, vm.engineForDiag())
+private fun share(context: Context, engineInfo: EngineDiagInfo): String = runCatching {
+    val file = Diag.write(context, engineInfo)
     val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"

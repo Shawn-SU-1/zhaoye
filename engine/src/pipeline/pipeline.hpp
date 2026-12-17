@@ -25,6 +25,8 @@
 // the render-parity harness reports it as one.
 #pragma once
 #include <atomic>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -105,13 +107,21 @@ struct Progress {
     std::string progress_id;
     int total_nodes = 0;
     int fired = 0;
+    // Mutex owned by spk_session guarding concurrent reads in spk_progress()
+    // and writes from worker threads / spk_cancel().
+    std::mutex* lock = nullptr;
+    // Lock-free cancellation flag owned by spk_session for node-boundary checks.
+    std::atomic<bool>* cancel_flag = nullptr;
     // A lock-free snapshot for UI polling while the render holds the session
-    // lock. The rest of Progress is worker-owned and is not read concurrently.
+    // lock. The rest of Progress is worker-owned and guarded by `lock`.
     std::atomic<double>* live_pct = nullptr;
     std::string stage = "queued";
     bool cancelled = false;
     bool done = false;
     bool detailed = false;
+    bool is_cancelled() const {
+        return cancelled || (cancel_flag && cancel_flag->load(std::memory_order_relaxed));
+    }
     std::unordered_map<std::string, double> node_ms;
     // The EV the auto-exposure node applied to this render's negative;
     // empty with the meter off. `spk_progress` reports it (RFC-015 P.1), so a
@@ -801,10 +811,32 @@ private:
     // The tc_lut and its matrix are kept on the host as well as on device:
     // the print exposure's midgray probe runs one pixel of grey through the
     // film model, and rebuilding a 192x192x81 contraction to do that on every
-    // print run cost more than the render it was normalising.
-    Vec tc_lut_host_;
+    // print run cost more than the render it was normalising. Held via shared_ptr
+    // so LRU eviction in SetupCache cannot invalidate it and build() pays no copy.
+    std::shared_ptr<const Vec> tc_lut_host_;
     Mat3 tc_b_host_;
+    // Host float32 copies of baked_.scan_chd/base/ixs (2,268 bytes total) so
+    // update_bw_references() never stalls the GPU with synchronous readbacks.
+    float scan_chd_host_[kNumWavelengths * 3] = {};
+    float scan_base_host_[kNumWavelengths] = {};
+    float scan_ixs_host_[kNumWavelengths * 3] = {};
     PrintConstants print_constants_;
+    struct PrintConstKey {
+        double c_neutral = 0, m_neutral = 0, y_neutral = 0;
+        double m_shift = 0, y_shift = 0, shift_scale = 0;
+        double preflash = 0, pre_m = 0, pre_y = 0;
+        double cam_ev = 0;
+        bool comp = false, norm = false;
+        bool operator==(const PrintConstKey& o) const {
+            return c_neutral == o.c_neutral && m_neutral == o.m_neutral && y_neutral == o.y_neutral &&
+                   m_shift == o.m_shift && y_shift == o.y_shift && shift_scale == o.shift_scale &&
+                   preflash == o.preflash && pre_m == o.pre_m && pre_y == o.pre_y &&
+                   cam_ev == o.cam_ev && comp == o.comp && norm == o.norm;
+        }
+    };
+    bool print_constants_valid_ = false;
+    PrintConstKey print_constants_key_{};
+    double cached_bw_gain_ = 1.0;
     Cam16Setup cam16_;
     Mat3 rgb_to_xyz_ae_;          // the auto-exposure meter's luminance row
     uint32_t output_cctf_mode_ = 4;

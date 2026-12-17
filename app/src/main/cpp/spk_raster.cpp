@@ -112,7 +112,10 @@ double text_advance(const char* postscript_name, double size, const std::string&
 // ---------------------------------------------------------------------------
 
 Canvas::Canvas(int w, int h) : w_(w), h_(h) {
-    if (w > 0 && h > 0) px_.assign(size_t(w) * size_t(h), 0);
+    if (w > 0 && h > 0) {
+        px_.assign(size_t(w) * size_t(h), 0);
+        acc_.assign(size_t(w), 0.0);
+    }
 }
 
 void Canvas::concat(const double m[6]) {
@@ -220,44 +223,42 @@ void Canvas::fill_path() {
     const int py1 = std::min(h_ - 1, int(std::ceil(ymax)));
     if (py1 < py0) { edges_.clear(); return; }
 
-    const double weight = std::clamp(gray_, 0.0, 1.0) / double(kSub);
-    struct Hit { double x; int dir; };
-    std::vector<Hit> hits;
-    hits.reserve(edges_.size());
-    std::vector<double> acc;   // per-pixel coverage on this sub-scanline
+    const double src_gray = std::clamp(gray_, 0.0, 1.0);
+    const double inv_sub = 1.0 / double(kSub);
+    hits_.reserve(edges_.size());
+    if (acc_.size() < size_t(w_)) acc_.assign(size_t(w_), 0.0);
 
     for (int py = py0; py <= py1; ++py) {
         bool any = false;
         int cmin = w_, cmax = -1;
         for (int s = 0; s < kSub; ++s) {
-            const double sy = double(py) + (double(s) + 0.5) / double(kSub);
-            hits.clear();
+            const double sy = double(py) + (double(s) + 0.5) * inv_sub;
+            hits_.clear();
             for (const Seg& e : edges_) {
                 const double y0 = e.y0, y1 = e.y1;
                 if ((sy >= y0 && sy < y1) || (sy >= y1 && sy < y0)) {
                     const double x = e.x0 + (sy - y0) * (e.x1 - e.x0) / (y1 - y0);
-                    hits.push_back({x, y1 > y0 ? 1 : -1});
+                    hits_.push_back({x, y1 > y0 ? 1 : -1});
                 }
             }
-            if (hits.size() < 2) continue;
-            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.x < b.x; });
+            if (hits_.size() < 2) continue;
+            std::sort(hits_.begin(), hits_.end(), [](const Hit& a, const Hit& b) { return a.x < b.x; });
             int winding = 0;
             double xL = 0.0;
-            for (size_t i = 0; i < hits.size(); ++i) {
+            for (size_t i = 0; i < hits_.size(); ++i) {
                 const int before = winding;
-                winding += hits[i].dir;
+                winding += hits_[i].dir;
                 if (before == 0 && winding != 0) {
-                    xL = hits[i].x;                     // a span opens here
+                    xL = hits_[i].x;                    // a span opens here
                 } else if (before != 0 && winding == 0) {
-                    const double xR = hits[i].x;        // and closes here
+                    const double xR = hits_[i].x;       // and closes here
                     if (xR <= xL) continue;
                     const int c0 = std::max(0, int(std::floor(xL)));
                     const int c1 = std::min(w_ - 1, int(std::ceil(xR)) - 1);
                     if (c1 < c0) continue;
-                    if (acc.empty()) acc.assign(size_t(w_), 0.0);
                     for (int c = c0; c <= c1; ++c) {
                         const double l = std::max(xL, double(c)), r = std::min(xR, double(c + 1));
-                        if (r > l) acc[size_t(c)] += (r - l);
+                        if (r > l) acc_[size_t(c)] += (r - l);
                     }
                     cmin = std::min(cmin, c0);
                     cmax = std::max(cmax, c1);
@@ -275,11 +276,15 @@ void Canvas::fill_path() {
         // print near the canvas edge lost its top half outside the box.
         uint8_t* row = px_.data() + size_t(h_ - 1 - py) * size_t(w_);
         for (int c = cmin; c <= cmax; ++c) {
-            const double a = acc[size_t(c)];
+            const double a = acc_[size_t(c)];
             if (a <= 0.0) continue;
-            const double v = double(row[c]) + a * weight * 255.0;
-            row[c] = uint8_t(std::min(255.0, v + 0.5));
-            acc[size_t(c)] = 0.0;
+            // Porter-Duff SrcOver (matches CGContextFillPath kCGBlendModeNormal),
+            // avoiding additive bright seams where adjacent paths or glyphs overlap.
+            const double alpha = std::min(1.0, a * inv_sub);
+            const double dst = double(row[c]) * (1.0 / 255.0);
+            const double blended = (src_gray * alpha + dst * (1.0 - alpha)) * 255.0;
+            row[c] = uint8_t(std::min(255.0, blended + 0.5));
+            acc_[size_t(c)] = 0.0;
         }
     }
     edges_.clear();
@@ -366,29 +371,52 @@ bool gaussian_planar(std::vector<float>& buf, int w, int h, const float* kernel,
     std::vector<float> src(buf.size());
     src.swap(buf);
     if (horizontal) {
+        const int x_mid0 = std::min(w, r);
+        const int x_mid1 = std::max(x_mid0, w - r);
         for (int y = 0; y < h; ++y) {
             const float* in = src.data() + size_t(y) * size_t(w);
             float* out = buf.data() + size_t(y) * size_t(w);
-            for (int x = 0; x < w; ++x) {
+            for (int x = 0; x < x_mid0; ++x) {
                 float s = 0.0f;
                 for (int k = -r; k <= r; ++k) {
                     int xx = x + k;
-                    xx = xx < 0 ? 0 : (xx >= w ? w - 1 : xx);   // kvImageEdgeExtend
+                    xx = xx < 0 ? 0 : (xx >= w ? w - 1 : xx);
+                    s += in[xx] * kernel[k + r];
+                }
+                out[x] = s;
+            }
+            for (int x = x_mid0; x < x_mid1; ++x) {
+                float s = 0.0f;
+                const float* p = in + (x - r);
+                for (int t = 0; t < taps; ++t) {
+                    s += p[t] * kernel[t];
+                }
+                out[x] = s;
+            }
+            for (int x = x_mid1; x < w; ++x) {
+                float s = 0.0f;
+                for (int k = -r; k <= r; ++k) {
+                    int xx = x + k;
+                    xx = xx < 0 ? 0 : (xx >= w ? w - 1 : xx);
                     s += in[xx] * kernel[k + r];
                 }
                 out[x] = s;
             }
         }
     } else {
-        for (int x = 0; x < w; ++x) {
-            for (int y = 0; y < h; ++y) {
-                float s = 0.0f;
-                for (int k = -r; k <= r; ++k) {
-                    int yy = y + k;
-                    yy = yy < 0 ? 0 : (yy >= h ? h - 1 : yy);
-                    s += src[size_t(yy) * size_t(w) + size_t(x)] * kernel[k + r];
+        // Row-major outer loop (y -> k -> x) keeps both src and dst sequential
+        // in L1 cache and lets ARM64 clang auto-vectorize the inner x loop.
+        for (int y = 0; y < h; ++y) {
+            float* out = buf.data() + size_t(y) * size_t(w);
+            std::memset(out, 0, size_t(w) * sizeof(float));
+            for (int k = -r; k <= r; ++k) {
+                int yy = y + k;
+                yy = yy < 0 ? 0 : (yy >= h ? h - 1 : yy);
+                const float kw = kernel[k + r];
+                const float* in = src.data() + size_t(yy) * size_t(w);
+                for (int x = 0; x < w; ++x) {
+                    out[x] += in[x] * kw;
                 }
-                buf[size_t(y) * size_t(w) + size_t(x)] = s;
             }
         }
     }

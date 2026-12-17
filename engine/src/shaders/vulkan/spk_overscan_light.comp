@@ -107,53 +107,59 @@ void main() {
     if (i >= meta.v[0]) return;
     const uint cw = uint(p(P_CW));
     const vec2 st = canvas_to_film(float(i % cw), float(i / cw));
-    const float a = film_alpha(st);
+    const float W = p(P_FILM_W), px = p(P_PX);
+    const float on_strip = p(P_CARRIER) > 1.5 ? 1.0 : clamp(min(st.y, W - st.y) / px + 0.5, 0.0, 1.0);
+    float in_film = 1.0;
     const bool white = p(P_HOLES_LIGHT) > 0.5;
     vec3 light = vec3(p(P_LIGHT_R), p(P_LIGHT_G), p(P_LIGHT_B));
     vec3 c = vec3(rgb.v[3u * i], rgb.v[3u * i + 1u], rgb.v[3u * i + 2u]);
     if (p(P_PERFORATED) > 0.5) {
-        uint hole;
-        const float d = perf_sdf(st, hole);
-        // The cut is not a perfectly vertical knife: the base is a little
-        // rounded where the punch went through, and a scan sees that as a soft
-        // shoulder just outside the hole.
-        const uint seed = uint(p(P_PERF_SEED));
-        const int h = int(hole & 0xFFFFu);
-        if (d > -0.03 && d < 0.15) {
-            const float e = 0.003;
-            uint hh0, hh1, hh2, hh3;
-            const float gx = perf_sdf(st + vec2(e, 0.0), hh0) - perf_sdf(st - vec2(e, 0.0), hh1);
-            const float gy = perf_sdf(st + vec2(0.0, e), hh2) - perf_sdf(st - vec2(0.0, e), hh3);
-            const vec2 g = vec2(gx, gy);
-            const vec2 nrm = g / max(length(g), 1e-6);
-            const vec2 vdir = vec2(p(P_WALL_VS), p(P_WALL_VT));
-            // how much this stretch of this hole's outline shows: per hole,
-            // patchy along the outline, a little more on the scan's leaning side
-            const float per_hole = 0.4 + 0.6 * hash_f(h, seed ^ 0xE1u);
-            const float patchy = smoothstep(0.25, 0.75, 0.5 * (value_noise(st.x / 0.35, seed ^ uint(h)) +
-                                                              value_noise(st.y / 0.35, seed ^ uint(h) ^ 0x3Cu)));
-            const float side = 0.6 + 0.8 * max(0.0, dot(nrm, vdir));
-            const float k = per_hole * patchy * side;
-            // the base's tint, mostly washed out
-            const vec3 tint = mix(vec3(1.0), vec3(p(P_BASE_R), p(P_BASE_G), p(P_BASE_B)), 0.3);
-            const float lam = p(P_WALL_SCATTER);
-            if (d >= 0.0) {
-                const float lift = p(P_WALL_GLOW) * k * exp(-d / lam);
-                c += lift * tint * (white ? light : vec3(1.0));
-            } else if (white && hash_f(h, seed ^ 0xE4u) < 0.5) {
-                light *= 1.0 - 0.12 * k * (1.0 - tint) * exp(d / 0.012);
+        const float sigma = sqrt(kHoleEdgeSigma * kHoleEdgeSigma + 0.0961 * px * px);
+        const float half_h = 0.5 * p(P_PERF_H);
+        const float tc_nom = st.y < 0.5 * W ? p(P_PERF_EDGE) + half_h : W - p(P_PERF_EDGE) - half_h;
+        const float dy_band = abs(st.y - tc_nom) - half_h;
+        if (dy_band < max(0.6, 10.0 * sigma)) {
+            uint hole;
+            const float d = perf_sdf(st, hole);
+            in_film = 0.5 + 0.5 * erf_as(d / (1.41421356 * sigma));
+            // The cut is not a perfectly vertical knife: the base is a little
+            // rounded where the punch went through, and a scan sees that as a soft
+            // shoulder just outside the hole.
+            const uint seed = uint(p(P_PERF_SEED));
+            const int h = int(hole & 0xFFFFu);
+            if (d > -0.03 && d < 0.15) {
+                const float e = 0.003;
+                uint hh0, hh1, hh2, hh3;
+                const float gx = perf_sdf(st + vec2(e, 0.0), hh0) - perf_sdf(st - vec2(e, 0.0), hh1);
+                const float gy = perf_sdf(st + vec2(0.0, e), hh2) - perf_sdf(st - vec2(0.0, e), hh3);
+                const vec2 g = vec2(gx, gy);
+                const vec2 nrm = g / max(length(g), 1e-6);
+                const vec2 vdir = vec2(p(P_WALL_VS), p(P_WALL_VT));
+                // how much this stretch of this hole's outline shows: per hole,
+                // patchy along the outline, a little more on the scan's leaning side
+                const float per_hole = 0.4 + 0.6 * hash_f(h, seed ^ 0xE1u);
+                const float patchy = smoothstep(0.25, 0.75, 0.5 * (value_noise(st.x / 0.35, seed ^ uint(h)) +
+                                                                  value_noise(st.y / 0.35, seed ^ uint(h) ^ 0x3Cu)));
+                const float side = 0.6 + 0.8 * max(0.0, dot(nrm, vdir));
+                const float k = per_hole * patchy * side;
+                // the base's tint, mostly washed out
+                const vec3 tint = mix(vec3(1.0), vec3(p(P_BASE_R), p(P_BASE_G), p(P_BASE_B)), 0.3);
+                const float lam = p(P_WALL_SCATTER);
+                if (d >= 0.0) {
+                    const float lift = p(P_WALL_GLOW) * k * exp(-d / lam);
+                    c += lift * tint * (white ? light : vec3(1.0));
+                } else if (white && hash_f(h, seed ^ 0xE4u) < 0.5) {
+                    light *= 1.0 - 0.12 * k * (1.0 - tint) * exp(d / 0.012);
+                }
             }
-        }
-        if (white && d >= 0.0) {
-            // a faint flare from the hole's light into the film, on some holes
-            const float fl = 0.012 * hash_f(h, seed ^ 0xC4u) * step(0.5, hash_f(h, seed ^ 0xC5u));
-            c += fl * exp(-d / 0.025) * light;
+            if (white && d >= 0.0 && d < 0.5) {
+                // a faint flare from the hole's light into the film, on some holes
+                const float fl = 0.012 * hash_f(h, seed ^ 0xC4u) * step(0.5, hash_f(h, seed ^ 0xC5u));
+                c += fl * exp(-d / 0.025) * light;
+            }
         }
     }
     // Past the film's long edges is the scan's carrier, not a hole.
-    const float W = p(P_FILM_W), px = p(P_PX);
-    const float on_strip = p(P_CARRIER) > 1.5 ? 1.0 : clamp(min(st.y, W - st.y) / px + 0.5, 0.0, 1.0);
-    const float in_film = on_strip > 0.0 ? a / on_strip : 0.0;
     const vec3 r3 = mix(vec3(p(P_CARRIER)), mix(light, c, in_film), on_strip);
     out_data.v[3u * i] = r3.x;
     out_data.v[3u * i + 1u] = r3.y;

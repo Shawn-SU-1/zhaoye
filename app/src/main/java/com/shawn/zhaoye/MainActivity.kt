@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -15,7 +16,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
@@ -103,7 +103,10 @@ class MainActivity : ComponentActivity() {
         // forces it (target 35+): the canvas may run under the bars, and the
         // screens subtract the insets themselves. Without this the layout was
         // correct on one phone and correct on none.
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         setContent {
             MaterialTheme(colorScheme = DarkroomColours) {
                 // The engine boots inside the view model, so it has to exist
@@ -122,12 +125,12 @@ class MainActivity : ComponentActivity() {
                     }
                     // Two screens, no navigation library: the settings page is a
                     // leaf and back is the only transition it needs.
-                    var settings by remember { mutableStateOf(false) }
+                    var settings by rememberSaveable { mutableStateOf(false) }
                 if (settings) {
                     // Without this the system back button leaves the app from
                     // the settings page instead of returning to the darkroom.
                     BackHandler { settings = false }
-                    SettingsScreen(onBack = { settings = false })
+                    SettingsScreen(vm = vm, onBack = { settings = false })
                 } else {
                     DarkroomScreenV2(
                         vm = vm,
@@ -787,6 +790,7 @@ internal fun ParamSlider(
     onChange: (Float) -> Unit,
     onFinished: () -> Unit = {},
     resetValue: Float? = null,
+    enabled: Boolean = true,
 ) {
     val haptics = rememberZhaoyeHaptics()
     var hapticAnchor by remember { mutableFloatStateOf(value) }
@@ -800,10 +804,10 @@ internal fun ParamSlider(
             Text(label, color = Faint, fontSize = 11.sp, modifier = Modifier.weight(1f))
             Text(
                 reading,
-                color = Amber,
+                color = if (enabled) Amber else Color(0xFF6B5D4A),
                 fontSize = 11.sp,
-                modifier = Modifier.pointerInput(resetValue) {
-                    if (resetValue != null) {
+                modifier = Modifier.pointerInput(resetValue, enabled) {
+                    if (resetValue != null && enabled) {
                         detectTapGestures(
                             onDoubleTap = {
                                 haptics.perform(HapticCue.Confirm)
@@ -818,6 +822,7 @@ internal fun ParamSlider(
         }
         Slider(
             value = value,
+            enabled = enabled,
             onValueChange = { next ->
                 if (detentIndex(next) != detentIndex(hapticAnchor)) {
                     haptics.perform(HapticCue.Detent)

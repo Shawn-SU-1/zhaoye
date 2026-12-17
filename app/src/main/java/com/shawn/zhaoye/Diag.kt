@@ -9,6 +9,15 @@ import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+data class EngineDiagInfo(
+    val ready: Boolean,
+    val lastError: String,
+    val capabilities: String,
+    val memoryReport: String,
+    val buildInfo: String,
+)
 
 /**
  * The diagnostics the settings page exports.
@@ -45,7 +54,7 @@ object Diag {
      * Everything the settings page shows. `engine` may be null before the
      * engine finishes coming up, which is itself worth recording.
      */
-    fun snapshot(context: Context, engine: EngineHandle?): String {
+    fun snapshot(context: Context, engineInfo: EngineDiagInfo): String {
         val sb = StringBuilder()
         sb.appendLine("照夜 · 诊断报告")
         sb.appendLine("生成时间 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
@@ -67,10 +76,10 @@ object Diag {
         sb.appendLine()
 
         sb.appendLine("## 引擎")
-        sb.appendLine(if (engine?.isReady == true) "就绪" else "未就绪：${engine?.lastError ?: "尚未创建"}")
-        sb.appendLine("capabilities ${engine?.capabilities ?: "{}"}")
-        sb.appendLine("memory ${engine?.memoryReport ?: "{}"}")
-        sb.appendLine("build ${runCatching { Engine.nativeBuildInfo() }.getOrElse { it.toString() }}")
+        sb.appendLine(if (engineInfo.ready) "就绪" else "未就绪：${engineInfo.lastError.ifBlank { "尚未创建" }}")
+        sb.appendLine("capabilities ${engineInfo.capabilities}")
+        sb.appendLine("memory ${engineInfo.memoryReport}")
+        sb.appendLine("build ${engineInfo.buildInfo}")
         sb.appendLine()
 
         sb.appendLine("## 应用日志（最近 ${CAP} 条）")
@@ -85,14 +94,14 @@ object Diag {
     }
 
     /** Writes the report under cacheDir and returns it, ready to be shared. */
-    fun write(context: Context, engine: EngineHandle?): File {
+    fun write(context: Context, engineInfo: EngineDiagInfo): File {
         val dir = File(context.cacheDir, "logs").apply { mkdirs() }
         // Keep a handful so a second export does not silently overwrite the
         // report that describes the first failure.
         dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(6)?.forEach { it.delete() }
         val name = "zhaoye-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
         val file = File(dir, name)
-        file.writeText(snapshot(context, engine))
+        file.writeText(snapshot(context, engineInfo))
         return file
     }
 
@@ -130,8 +139,27 @@ object Diag {
         val process = ProcessBuilder("logcat", "-d", "--pid=${android.os.Process.myPid()}", "-v", "time")
             .redirectErrorStream(true)
             .start()
-        val text = process.inputStream.bufferedReader().use { it.readText() }
-        process.waitFor()
-        if (text.length <= LOGCAT_TAIL) text else "…（前 ${text.length - LOGCAT_TAIL} 字符已省略）\n" + text.takeLast(LOGCAT_TAIL)
+        val tail = StringBuilder(minOf(LOGCAT_TAIL, 32_768))
+        var totalChars = 0L
+        val buf = CharArray(8_192)
+        process.inputStream.bufferedReader().use { reader ->
+            while (true) {
+                val n = reader.read(buf)
+                if (n <= 0) break
+                totalChars += n
+                tail.append(buf, 0, n)
+                if (tail.length > LOGCAT_TAIL + 32_768) {
+                    tail.delete(0, tail.length - LOGCAT_TAIL)
+                }
+            }
+        }
+        if (!process.waitFor(4, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+        }
+        if (tail.length > LOGCAT_TAIL) {
+            tail.delete(0, tail.length - LOGCAT_TAIL)
+        }
+        val omitted = (totalChars - tail.length).coerceAtLeast(0L)
+        if (omitted == 0L) tail.toString() else "…（前 $omitted 字符已省略）\n$tail"
     }.getOrElse { "logcat 不可用：$it" }
 }

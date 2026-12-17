@@ -170,7 +170,8 @@ void main() {
             shift = p(P_PAIR_ADV);
             sg.x -= shift;
         }
-        const float cov = penumbra_of(gate_sdf(sg), p(P_PENUMBRA));
+        const float d_gate = gate_sdf(sg);
+        const float cov = penumbra_of(d_gate, p(P_PENUMBRA));
         if (cov > 0.0) {
             const float px = p(P_PX);
             float fx, fy;
@@ -180,7 +181,6 @@ void main() {
         }
         // Gate flare: the bevelled edge reflects scene light onto the film just
         // outside the frame -- a thin line that follows the scene along the edge.
-        const float d_gate = gate_sdf(sg);
         if (p(P_FLARE_AMP) > 0.0 && d_gate > -0.02 && d_gate < 6.0 * p(P_FLARE_WIDTH)) {
             const float px = p(P_PX);
             const float in_s = clamp(sg.x, p(P_GS0) + 0.12, p(P_GS0) + p(P_GW) - 0.12) + shift;

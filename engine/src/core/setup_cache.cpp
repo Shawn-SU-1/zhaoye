@@ -74,7 +74,7 @@ bool SetupCache::cam16(const Colour& colour, const std::string& cs,
 
 bool SetupCache::tc_lut(const Colour& colour, const Blob& blob, const Profile& film,
                         const SettingsParams& settings, const GamutCompressSpec& compress,
-                        const Vec& sensitivity, const Vec*& out, size_t& side,
+                        const Vec& sensitivity, std::shared_ptr<const Vec>& out, size_t& side,
                         std::string& error) {
     const std::string key = tc_lut_key(film, settings, compress, sensitivity);
     std::lock_guard<std::mutex> guard(lock_);
@@ -82,18 +82,20 @@ bool SetupCache::tc_lut(const Colour& colour, const Blob& blob, const Profile& f
         if (luts_[i].key != key) continue;
         ++hits_;
         if (i != 0) std::rotate(luts_.begin(), luts_.begin() + long(i), luts_.begin() + long(i) + 1);
-        out = &luts_.front().lut;
+        out = luts_.front().lut;
         side = luts_.front().side;
         return true;
     }
     ++misses_;
     LutEntry entry;
     entry.key = key;
+    auto built = std::make_shared<Vec>();
     if (!build_tc_lut(colour, blob, film, settings, compress, sensitivity,
-                      entry.lut, entry.side, error)) return false;
+                      *built, entry.side, error)) return false;
+    entry.lut = std::move(built);
     luts_.insert(luts_.begin(), std::move(entry));
     if (luts_.size() > kMaxLuts) luts_.pop_back();
-    out = &luts_.front().lut;
+    out = luts_.front().lut;
     side = luts_.front().side;
     return true;
 }

@@ -45,22 +45,40 @@ void main() {
     int base = axis == 0u ? int(y) : int(x);
     uint taps = uint(2 * radius + 1);
     vec3 sum = vec3(0.0);
-    for (int k = -radius; k <= radius; ++k) {
-        int j = mirror != 0u ? mirror_index(base + k, length)
-                             : reflect_index(base + k, length);
-        uint source = axis == 0u ? uint(j) * width + x : y * width + uint(j);
-        uint tap = uint(k + radius);
-        vec3 sample_value = vec3(image_data.value[3 * source],
-                                 image_data.value[3 * source + 1],
-                                 image_data.value[3 * source + 2]);
-        vec3 weight = vec3(weights.value[tap], weights.value[taps + tap],
-                           weights.value[2 * taps + tap]);
-        sum += sample_value * weight;
+    if (base >= radius && base + radius < length) {
+        uint step_px = axis == 0u ? width : 1u;
+        uint src_base = axis == 0u ? uint(base - radius) * width + x
+                                   : y * width + uint(base - radius);
+        for (uint tap = 0u; tap < taps; ++tap) {
+            uint source = src_base + tap * step_px;
+            vec3 sample_value = vec3(image_data.value[3u * source],
+                                     image_data.value[3u * source + 1u],
+                                     image_data.value[3u * source + 2u]);
+            vec3 weight = vec3(weights.value[tap], weights.value[taps + tap],
+                               weights.value[2u * taps + tap]);
+            sum += sample_value * weight;
+        }
+    } else {
+        for (int k = -radius; k <= radius; ++k) {
+            int j = mirror != 0u ? mirror_index(base + k, length)
+                                 : reflect_index(base + k, length);
+            uint source = axis == 0u ? uint(j) * width + x : y * width + uint(j);
+            uint tap = uint(k + radius);
+            vec3 sample_value = vec3(image_data.value[3u * source],
+                                     image_data.value[3u * source + 1u],
+                                     image_data.value[3u * source + 2u]);
+            vec3 weight = vec3(weights.value[tap], weights.value[taps + tap],
+                               weights.value[2u * taps + tap]);
+            sum += sample_value * weight;
+        }
     }
-    if (accumulate != 0u)
-        sum = vec3(accumulator.value[3 * pixel], accumulator.value[3 * pixel + 1],
-                   accumulator.value[3 * pixel + 2])
+    if (accumulate == 1u) {
+        sum = vec3(accumulator.value[3u * pixel], accumulator.value[3u * pixel + 1u],
+                   accumulator.value[3u * pixel + 2u])
               + sum * vec3(mix_weights.value[0], mix_weights.value[1], mix_weights.value[2]);
+    } else if (accumulate == 2u) {
+        sum = sum * vec3(mix_weights.value[0], mix_weights.value[1], mix_weights.value[2]);
+    }
     output_data.value[3 * pixel] = sum.x;
     output_data.value[3 * pixel + 1] = sum.y;
     output_data.value[3 * pixel + 2] = sum.z;

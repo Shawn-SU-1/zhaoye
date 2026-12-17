@@ -17,8 +17,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,7 +68,7 @@ private data class OverscanTemplate(
 class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
-        private const val BENCHMARK_VERSION = 4
+        private const val BENCHMARK_VERSION = 5
         /**
          * The CC one unit of `m_filter_shift` / `y_filter_shift` is worth. The
          * engine keeps the reference's -1..1 shift in units of
@@ -130,6 +132,34 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             "120_6x6" to "6×6", "120_6x7" to "6×7",
         )
 
+        /** Returns (width, height) after applying an EXIF orientation tag. */
+        internal fun orientedDimensions(width: Int, height: Int, orientation: Int): Pair<Int, Int> =
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90,
+                android.media.ExifInterface.ORIENTATION_ROTATE_270,
+                android.media.ExifInterface.ORIENTATION_TRANSPOSE,
+                android.media.ExifInterface.ORIENTATION_TRANSVERSE -> height to width
+                else -> width to height
+            }
+
+        /** Matrix that transforms decoded pixels into upright display orientation, or null if identity. */
+        internal fun exifOrientationMatrix(orientation: Int): Matrix? = when (orientation) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+            android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { postScale(-1f, 1f) }
+            android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { postScale(1f, -1f) }
+            android.media.ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply {
+                postRotate(90f)
+                postScale(-1f, 1f)
+            }
+            android.media.ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply {
+                postRotate(270f)
+                postScale(-1f, 1f)
+            }
+            else -> null
+        }
+
         /** What LibRaw opens. Keep in sync with the picker: anything else goes
          * through BitmapFactory, which is both faster and lossless for JPEG. */
         val RAW_EXTENSIONS = setOf(
@@ -160,10 +190,13 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     private var postOpenNotice: String? = null
     private val ticket = AtomicInteger(0)
     private var pendingFile: java.io.File? = null
+    private var openJob: Job? = null
+    private var exportJob: Job? = null
     private var inspectionJob: Job? = null
     private var comparisonJob: Job? = null
     private var benchmarkJob: Job? = null
     private var updateJob: Job? = null
+    private var estimateCacheJob: Job? = null
 
     // What the current negative was made from, so export can go back to the
     // full-size frame. A launch intent hands over a path rather than a Uri, so
@@ -229,6 +262,8 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf("正在装载暗房…")
     /** Drives the status line's colour: a failure must not look like a no-op. */
     var statusIsError by mutableStateOf(false)
+    var lastError by mutableStateOf<AppError?>(null)
+        private set
     var busy by mutableStateOf(false)
     var engineInfo by mutableStateOf("")
 
@@ -292,7 +327,28 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     /** ADB-only test hook; the normal UI never changes this. */
     var debugForceTiledExport by mutableStateOf(false)
 
-    fun engineForDiag(): EngineHandle? = engine
+    /** Collects engine diagnostics safely on the single native thread. */
+    suspend fun engineDiagSnapshot(): EngineDiagInfo = withContext(native) {
+        val handle = engine
+        val build = runCatching { Engine.nativeBuildInfo() }.getOrElse { it.toString() }
+        if (handle == null) {
+            EngineDiagInfo(
+                ready = false,
+                lastError = "尚未创建",
+                capabilities = "{}",
+                memoryReport = "{}",
+                buildInfo = build,
+            )
+        } else {
+            EngineDiagInfo(
+                ready = handle.isReady,
+                lastError = handle.lastError,
+                capabilities = handle.capabilities,
+                memoryReport = handle.memoryReport,
+                buildInfo = build,
+            )
+        }
+    }
 
     /** A no-op when the launch check is already in flight. */
     fun checkForUpdates(manual: Boolean = false) {
@@ -303,22 +359,27 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             val result = UpdateChecker.check(getApplication())
             updateChecking = false
             result.latest?.let { latestRelease = it }
-            val found = result.update
-            if (found != null) {
-                updateInfo = found
-                updatePromptVisible = true
-                updateMessage = "发现新版本 ${found.version}"
-                Log.i("Zhaoye", "update available=${found.version} current=${found.currentVersion}")
-                Diag.log("UPDATE", "available ${found.version} (current ${found.currentVersion})")
-            } else if (result.error != null) {
-                updateMessage = if (manual) "检查失败：${result.error}" else ""
-                Log.w("Zhaoye", "update check failed: ${result.error}")
-                Diag.log("UPDATE", "check failed: ${result.error}")
-            } else {
-                updateInfo = null
-                updateMessage = if (manual) "当前已是最新版本" else ""
-                Log.i("Zhaoye", "update check: up to date")
-                Diag.log("UPDATE", "up to date")
+            when (result.status) {
+                UpdateCheckStatus.UpdateAvailable -> {
+                    val found = result.update!!
+                    updateInfo = found
+                    updatePromptVisible = true
+                    updateMessage = "发现新版本 ${found.version}"
+                    Log.i("Zhaoye", "update available=${found.version} current=${found.currentVersion} src=${result.source}")
+                    Diag.log("UPDATE", "available ${found.version} (current ${found.currentVersion}, source=${result.source})")
+                }
+                UpdateCheckStatus.UpToDate -> {
+                    updateInfo = null
+                    updateMessage = if (manual) "当前已是最新版本" else ""
+                    Log.i("Zhaoye", "update check: up to date (src=${result.source})")
+                    Diag.log("UPDATE", "up to date (source=${result.source})")
+                }
+                UpdateCheckStatus.NetworkError, UpdateCheckStatus.ManifestError -> {
+                    val err = result.error
+                    updateMessage = if (manual && err != null) err.userMessage() else ""
+                    Log.w("Zhaoye", "update check failed: ${err?.diagMessage()}")
+                    Diag.log("UPDATE", err?.diagMessage() ?: "check failed")
+                }
             }
         }
     }
@@ -430,23 +491,35 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         persist()
     }
 
+    @Volatile
     private var cachedEstimatePreview: Bitmap? = null
+    @Volatile
     private var cachedPreviewJpegBytes = 0L
     /** First gate from the last overscan render, eight normalised x/y values. */
     @Volatile
     private var overscanGateQuad: FloatArray? = null
 
-    private fun previewJpegBytes(bitmap: Bitmap): Long {
-        if (cachedEstimatePreview === bitmap) return cachedPreviewJpegBytes
-        cachedPreviewJpegBytes = runCatching {
-            ByteArrayOutputStream().use { output ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)
-                output.size().toLong()
+    /** Precomputes preview q95 size off the main thread so ExportOptionsSheet never janks. */
+    private fun warmPreviewEstimateCache(bitmap: Bitmap) {
+        if (cachedEstimatePreview === bitmap) return
+        estimateCacheJob?.cancel()
+        estimateCacheJob = viewModelScope.launch(Dispatchers.Default) {
+            val size = runCatching {
+                if (bitmap.isRecycled) return@runCatching 0L
+                ByteArrayOutputStream().use { output ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)
+                    output.size().toLong()
+                }
+            }.getOrDefault(0L)
+            if (size > 0L && preview === bitmap) {
+                cachedPreviewJpegBytes = size
+                cachedEstimatePreview = bitmap
             }
-        }.getOrDefault(0L)
-        cachedEstimatePreview = bitmap
-        return cachedPreviewJpegBytes
+        }
     }
+
+    private fun previewJpegBytes(bitmap: Bitmap): Long =
+        if (cachedEstimatePreview === bitmap) cachedPreviewJpegBytes else 0L
 
     /**
      * Predicts the saved image's pixel dimensions and JPEG size. Dimensions
@@ -545,19 +618,45 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         restore()
         viewModelScope.launch {
             val context = getApplication<Application>()
-            val dir = withContext(Dispatchers.IO) { Assets.ensureEngine(context) }
-            val created = withContext(native) { EngineHandle.create(dir.absolutePath) }
+            val dir = runCatching {
+                withContext(Dispatchers.IO) { Assets.ensureEngine(context) }
+            }.getOrElse { err ->
+                ready = false
+                sayError(
+                    AppError(
+                        code = AppErrorCode.ENG_INIT_FAILED,
+                        reason = "暗房资源解包失败",
+                        suggestion = "请检查剩余存储空间后重启应用",
+                        rawDetail = err.toString(),
+                    ),
+                )
+                return@launch
+            }
+            val boot = withContext(native) {
+                val created = EngineHandle.create(dir.absolutePath)
+                val info = if (created.isReady) Engine.nativeBuildInfo() else created.lastError
+                val caps = if (created.isReady) created.capabilities else ""
+                Triple(created, info, caps)
+            }
+            val (created, info, caps) = boot
             engine = created
             ready = created.isReady
-            engineInfo = withContext(native) {
-                if (created.isReady) Engine.nativeBuildInfo() else created.lastError
+            engineInfo = info
+            if (created.isReady) {
+                say("暗房就绪")
+                Log.i("Zhaoye", "engine ready=true info=$engineInfo")
+                Log.i("Zhaoye", "capabilities=$caps")
+            } else {
+                sayError(
+                    AppError(
+                        code = AppErrorCode.ENG_INIT_FAILED,
+                        reason = "冲印引擎启动失败",
+                        suggestion = "请确认手机支持 Vulkan 并在设置中导出诊断日志",
+                        rawDetail = info,
+                    ),
+                )
+                Log.e("Zhaoye", "engine ready=false error=$info")
             }
-            say(if (created.isReady) "暗房就绪" else "引擎启动失败：${created.lastError}", !created.isReady)
-            Log.i("Zhaoye", "engine ready=$ready info=$engineInfo")
-            // What the GPU will hold, in the log: the export ceiling is a
-            // memory question, and every report that asks "why did 42 MP fail"
-            // needs these numbers next to it.
-            if (created.isReady) Log.i("Zhaoye", "capabilities=" + created.capabilities)
             pendingFile?.let { file ->
                 pendingFile = null
                 openFile(file)
@@ -567,34 +666,40 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Same path as [open], for a file the app can already read (adb-driven checks). */
     fun openFile(file: java.io.File) {
-        // A launch intent can arrive before the engine has finished its setup
-        // tables; hold the frame instead of dropping it.
         if (engine?.isReady != true) {
             pendingFile = file
             return
         }
-        lastFile = file
-        lastUri = null
-        hasFrame = true
-        val raw = isRaw(file)
-        if (!raw) {
-            sourceDimensions(file)?.let { (w, h) ->
-                frameW = w
-                frameH = h
-                lastSourceEdge = maxOf(w, h)
-            }
-        }
-        viewModelScope.launch {
+        openJob?.cancel()
+        openJob = viewModelScope.launch {
+            lastFile = file
+            lastUri = null
+            hasFrame = true
+            val raw = isRaw(file)
             say(if (raw) "解开 RAW…" else "读入底片…")
-            applyShootDate(withContext(Dispatchers.IO) { shootMillis(file, null) })
             busy = true
+            if (!raw) {
+                withContext(Dispatchers.IO) { sourceDimensions(file) }?.let { (w, h) ->
+                    frameW = w
+                    frameH = h
+                    lastSourceEdge = maxOf(w, h)
+                }
+            }
+            applyShootDate(withContext(Dispatchers.IO) { shootMillis(file, null) })
             val handle = engine
-            if (handle == null) {
-                say("引擎还没就绪", error = true)
+            if (handle == null || !handle.isReady) {
+                sayError(
+                    AppError(
+                        code = AppErrorCode.ENG_NOT_READY,
+                        reason = "冲印引擎尚未就绪",
+                        suggestion = "请稍等片刻再重新选片",
+                    ),
+                )
+                hasFrame = false
                 busy = false
                 return@launch
             }
-            session?.let { s -> withContext(native) { s.close() } }
+            session?.let { s -> withContext(NonCancellable + native) { s.close() } }
             session = null
             ticket.incrementAndGet()
             preview = null
@@ -604,10 +709,8 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             readNote = ""
             val opened = openSession(handle, file, 1600, remember = true)
             if (opened == null) {
-                // Nothing on the easel means nothing to export; leave the share
-                // button lit and the tap only rewrites the footer.
                 hasFrame = false
-                say(failureText(raw), error = true)
+                sayError(classifyOpenFailure(raw))
                 busy = false
                 return@launch
             }
@@ -623,18 +726,27 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     private fun errorJson(handle: EngineHandle): String =
         JSONObject().put("error", handle.lastError.ifEmpty { "引擎没有给出原因" }).toString()
 
-    private fun failureText(raw: Boolean): String {
-        val decoded = runCatching {
-            val root = JSONTokener(rawReport).nextValue() as? JSONObject
-            root?.optString("error")?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
+    private fun extractReportError(): String? = runCatching {
+        val root = JSONTokener(rawReport).nextValue() as? JSONObject
+        root?.optString("error")?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    private fun classifyOpenFailure(raw: Boolean): AppError {
+        val decoded = extractReportError()
         return when {
-            decoded != null -> "RAW：$decoded"
-            raw -> "这张 RAW 读不出来"
-            else -> {
-                val reason = engine?.lastError.orEmpty().ifEmpty { readNote }
-                if (reason.isEmpty()) "显影失败：引擎没有给出原因" else "显影失败：$reason"
-            }
+            raw -> AppError.classifyRawFailure(decoded ?: readNote)
+            decoded != null -> AppError(
+                code = AppErrorCode.IMG_OPEN_FAILED,
+                reason = "底片无法送入冲印引擎",
+                suggestion = "请换一张照片或重启应用后重试",
+                rawDetail = decoded,
+            )
+            else -> AppError(
+                code = AppErrorCode.IMG_READ_FAILED,
+                reason = readNote.ifEmpty { "这张照片无法解码" },
+                suggestion = "请确认原图未损坏",
+                rawDetail = readNote,
+            )
         }
     }
 
@@ -723,11 +835,34 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     }.getOrNull()
 
+    private fun exifOrientation(file: File): Int = runCatching {
+        android.media.ExifInterface(file.absolutePath).getAttributeInt(
+            android.media.ExifInterface.TAG_ORIENTATION,
+            android.media.ExifInterface.ORIENTATION_NORMAL,
+        )
+    }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
+
+    private fun exifOrientation(uri: Uri): Int = runCatching {
+        getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+            android.media.ExifInterface(it).getAttributeInt(
+                android.media.ExifInterface.TAG_ORIENTATION,
+                android.media.ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: android.media.ExifInterface.ORIENTATION_NORMAL
+    }.getOrDefault(android.media.ExifInterface.ORIENTATION_NORMAL)
+
+    private fun applyOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = exifOrientationMatrix(orientation) ?: return bitmap
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
+    }
+
     private fun sourceDimensions(file: File): Pair<Int, Int>? = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            bounds.outWidth to bounds.outHeight
+            orientedDimensions(bounds.outWidth, bounds.outHeight, exifOrientation(file))
         } else {
             null
         }
@@ -739,7 +874,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             BitmapFactory.decodeStream(it, null, bounds)
         }
         if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            bounds.outWidth to bounds.outHeight
+            orientedDimensions(bounds.outWidth, bounds.outHeight, exifOrientation(uri))
         } else {
             null
         }
@@ -756,7 +891,8 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull()
 
     fun open(uri: Uri) {
-        viewModelScope.launch {
+        openJob?.cancel()
+        openJob = viewModelScope.launch {
             say("读入底片…")
             busy = true
             val extension = withContext(Dispatchers.IO) {
@@ -766,7 +902,14 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 val cached = withContext(Dispatchers.IO) { copyToCache(uri, extension) }
                 busy = false
                 if (cached == null) {
-                    say("这张 RAW 拷不出来", error = true)
+                    sayError(
+                        AppError(
+                            code = AppErrorCode.RAW_COPY_FAILED,
+                            reason = "无法读取选中的 RAW 文件",
+                            suggestion = "请确认文件在本地且应用有读取权限",
+                            rawDetail = uri.toString(),
+                        ),
+                    )
                     return@launch
                 }
                 openFile(cached)
@@ -776,26 +919,27 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             lastFile = null
             hasFrame = true
             rawReport = ""
-            sourceDimensions(uri)?.let { (w, h) ->
+            readNote = ""
+            withContext(Dispatchers.IO) { sourceDimensions(uri) }?.let { (w, h) ->
                 frameW = w
                 frameH = h
                 lastSourceEdge = maxOf(w, h)
             }
             val handle = engine
-            if (handle == null) {
-                say("引擎还没就绪")
+            if (handle == null || !handle.isReady) {
+                sayError(
+                    AppError(
+                        code = AppErrorCode.ENG_NOT_READY,
+                        reason = "冲印引擎尚未就绪",
+                        suggestion = "请稍等片刻再重新选片",
+                    ),
+                )
+                hasFrame = false
                 busy = false
                 return@launch
             }
-            // Decode off the native dispatcher: it is single-threaded on
-            // purpose (the session is not reentrant), and a JPEG decode is IO.
             applyShootDate(withContext(Dispatchers.IO) { shootMillis(null, uri) })
             val bitmap = withContext(Dispatchers.IO) { decode(getApplication(), uri, 1600) }
-            // The frame's own shape has to be known before the gate fit runs,
-            // or `gateFit` cannot crop and the engine refuses the print with
-            // "a 1080 x 1434 frame is not the 120_6x6 gate's shape". The file
-            // path set these two on open; the picker path did not, so a photo
-            // opened from 相册 could not use the frame edge at all.
             if (bitmap != null) {
                 if (frameW <= 0 || frameH <= 0) {
                     frameW = bitmap.width
@@ -803,7 +947,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                     lastSourceEdge = maxOf(bitmap.width, bitmap.height)
                 }
             }
-            session?.let { s -> withContext(native) { s.close() } }
+            session?.let { s -> withContext(NonCancellable + native) { s.close() } }
             session = null
             ticket.incrementAndGet()
             preview = null
@@ -822,11 +966,25 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (created == null) {
                 hasFrame = false
-                say(
-                    if (bitmap == null) readNote.ifEmpty { "这张照片读不出来" }
-                    else "显影失败：${failure.ifEmpty { "引擎没有给出原因" }}",
-                    error = bitmap != null,
-                )
+                if (bitmap == null) {
+                    sayError(
+                        AppError(
+                            code = AppErrorCode.IMG_READ_FAILED,
+                            reason = readNote.ifEmpty { "这张照片无法解码" },
+                            suggestion = "请确认原图未损坏",
+                            rawDetail = readNote,
+                        ),
+                    )
+                } else {
+                    sayError(
+                        AppError(
+                            code = AppErrorCode.IMG_OPEN_FAILED,
+                            reason = "底片无法送入冲印引擎",
+                            suggestion = "请重试或在设置中导出诊断日志",
+                            rawDetail = failure,
+                        ),
+                    )
+                }
                 busy = false
                 return@launch
             }
@@ -842,9 +1000,15 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
     private fun say(text: String, error: Boolean = false) {
         status = text
         statusIsError = error
-        // Every user-visible line is also the app's own trace: the report the
-        // settings page exports is mostly these, in order.
+        if (!error) lastError = null
         Diag.log(if (error) "E" else "I", text)
+    }
+
+    private fun sayError(error: AppError) {
+        lastError = error
+        status = error.userMessage()
+        statusIsError = true
+        Diag.log("E", error.diagMessage())
     }
 
     /** Export is a deliberate, occasional action whose only other evidence is a
@@ -1071,44 +1235,45 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         )
         var cursor = 0
         for (y in 0 until height) {
+            val v = y.toFloat() / (height - 1)
             for (x in 0 until width) {
                 val u = x.toFloat() / (width - 1)
-                val v = y.toFloat() / (height - 1)
-                val rgb = when {
+                val r: Float
+                val g: Float
+                val b: Float
+                when {
                     y < height / 5 -> {
                         val step = (u * 16f).toInt().coerceIn(0, 15) / 15f
-                        floatArrayOf(step, step, step)
+                        r = step; g = step; b = step
                     }
                     y < height * 2 / 5 -> {
                         val col = (u * 8f).toInt().coerceIn(0, 7)
                         val row = if (y < height * 3 / 10) 0 else 1
                         val base = colors[(col + row * 3) % colors.size]
-                        floatArrayOf(base[0], base[1], base[2])
+                        r = base[0]; g = base[1]; b = base[2]
                     }
                     y < height * 3 / 5 -> {
                         val block = (((x / 8) + (y / 8)) and 1) == 0
                         val edge = if (block) 0.94f else 0.03f
-                        floatArrayOf(edge, 1f - edge, edge)
+                        r = edge; g = 1f - edge; b = edge
                     }
                     y < height * 4 / 5 -> {
                         val n = (((x * 1103515245 + y * 12345) ushr 16) and 255) / 255f
-                        floatArrayOf(n, 1f - n, (0.2f + 0.6f * u))
+                        r = n; g = 1f - n; b = 0.2f + 0.6f * u
                     }
                     else -> {
                         val radial = (kotlin.math.hypot(
                             (u - 0.5f).toDouble(),
                             (v - 0.72f).toDouble(),
                         ) / 0.72).toFloat()
-                        floatArrayOf(
-                            (0.5f + 0.5f * kotlin.math.sin(radial * 42f)).coerceIn(0f, 1f),
-                            (0.5f + 0.5f * kotlin.math.cos(radial * 31f)).coerceIn(0f, 1f),
-                            (0.5f + 0.5f * kotlin.math.sin((u + v) * 55f)).coerceIn(0f, 1f),
-                        )
+                        r = 0.5f + 0.5f * kotlin.math.sin(radial * 42f)
+                        g = 0.5f + 0.5f * kotlin.math.cos(radial * 31f)
+                        b = 0.5f + 0.5f * kotlin.math.sin((u + v) * 55f)
                     }
                 }
-                pixels[cursor++] = rgb[0].coerceIn(0f, 1f)
-                pixels[cursor++] = rgb[1].coerceIn(0f, 1f)
-                pixels[cursor++] = rgb[2].coerceIn(0f, 1f)
+                pixels[cursor++] = r.coerceIn(0f, 1f)
+                pixels[cursor++] = g.coerceIn(0f, 1f)
+                pixels[cursor++] = b.coerceIn(0f, 1f)
             }
         }
         return pixels
@@ -1177,11 +1342,13 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 inspectionLoading = false
                 return@launch
             }
-            val detail = withContext(native) {
-                opened.setParams(delta().toString())
-                val frame = opened.render("preview", true)
-                opened.close()
-                frame
+            val detail = try {
+                withContext(native) {
+                    opened.setParams(delta().toString())
+                    opened.render("preview", true)
+                }
+            } finally {
+                withContext(NonCancellable + native) { opened.close() }
             }
             if (inspectionLoading) inspectionPreview = detail
             inspectionLoading = false
@@ -1240,11 +1407,13 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             val compareDelta = delta()
                 .put("overscan_active", false)
                 .put("date_imprint_active", false)
-            val frame = withContext(native) {
-                opened.setParams(compareDelta.toString())
-                val rendered = opened.render("live", true)
-                opened.close()
-                rendered
+            val frame = try {
+                withContext(native) {
+                    opened.setParams(compareDelta.toString())
+                    opened.render("live", true)
+                }
+            } finally {
+                withContext(NonCancellable + native) { opened.close() }
             }
             comparisonPreview = frame
             comparisonLoading = false
@@ -1496,7 +1665,14 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (request.id != ticket.get()) return
         if (applied.error != null) {
-            say("参数被退回：${applied.error}", error = true)
+            sayError(
+                AppError(
+                    code = AppErrorCode.PRM_REJECTED,
+                    reason = "参数校验未通过",
+                    suggestion = "请复位当前参数或更换画幅后重试",
+                    rawDetail = applied.error,
+                ),
+            )
             busy = false
             return
         }
@@ -1519,6 +1695,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         if (request.id != ticket.get()) return
         if (bitmap != null) {
             preview = bitmap
+            warmPreviewEstimateCache(bitmap)
             renderedExposure = exposure
             renderedMFilter = mFilter
             renderedYFilter = yFilter
@@ -1539,7 +1716,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             render(full = true)
             return
         } else {
-            say("渲染失败：${failure.ifEmpty { "引擎没有给出原因" }}", error = true)
+            sayError(AppError.classifyRenderFailure(failure, forExport = false))
         }
         busy = false
     }
@@ -1549,13 +1726,20 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
      * gallery, or another app through the system chooser.
      */
     fun export(to: ExportTarget = ExportTarget.Gallery, onDone: (String) -> Unit = {}) {
+        if (exportJob?.isActive == true) return
         val file = lastFile
         val uri = lastUri
         if (file == null && uri == null) {
-            say("先打开一张底片", error = true)
+            sayError(
+                AppError(
+                    code = AppErrorCode.EXP_NO_FRAME,
+                    reason = "还没有打开底片",
+                    suggestion = "请先从相册或文件选择器打开一张照片",
+                ),
+            )
             return
         }
-        viewModelScope.launch {
+        exportJob = viewModelScope.launch {
             busy = true
             val estimate = estimateExport(exportLongEdge)
             Diag.log(
@@ -1565,22 +1749,23 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             )
             exportProgress = ExportProgressUi(0, "准备底片", estimate)
             say("按原图重新冲印…")
+            var opened: Session? = null
+            var out: Bitmap? = null
             try {
             val handle = engine
-            if (handle == null) {
-                say("引擎还没就绪")
-                busy = false
+            if (handle == null || !handle.isReady) {
+                sayError(
+                    AppError(
+                        code = AppErrorCode.ENG_NOT_READY,
+                        reason = "冲印引擎尚未就绪",
+                        suggestion = "请稍等片刻再导出",
+                    ),
+                )
                 return@launch
             }
-            // A RAW export decodes again at the larger tier -- 3984 px from the
-            // half-size demosaic, which still resolves the 3200 px this tier
-            // renders at.
             val requested = exportLongEdge
             if (requested == 0 && (file == null || !isRaw(file))) {
-                // The JPEG path hands the frame to the engine as a Java
-                // FloatArray, and 42 MP of that is 506 MB: it cannot be
-                // allocated, so say so rather than die.
-                say("原图尺寸只对 RAW 可用；JPEG 走 FloatArray 会超过堆上限，已按 3200 导出", error = true)
+                say("原图尺寸只对 RAW 可用；JPEG 已自动按 3200 导出")
             }
             val target = if (requested == 0 && (file == null || !isRaw(file))) 3200 else requested
             val previewLong = preview?.let { maxOf(it.width, it.height) }
@@ -1590,58 +1775,71 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 1.0
             }
-            // The visible tier is requested in decoded pixels. A gate crop and
-            // the film margin make the finished canvas smaller, so a request
-            // for a 3200 px *finished* long edge needs a proportionally larger
-            // decode. The source-size option deliberately keeps the source's
-            // own pixel density instead.
             val sessionTarget = if (target > 0 && overscanOn) {
                 kotlin.math.ceil(target / overscanFinalScale).roundToInt()
                     .coerceAtMost(maxOf(target, lastSourceEdge.takeIf { it > 0 } ?: Int.MAX_VALUE))
             } else {
                 target
             }
-            val opened = if (file != null) {
+            var openNativeError = ""
+            opened = if (file != null) {
                 openSession(handle, file, sessionTarget, remember = false)
             } else {
                 val frame = withContext(Dispatchers.IO) { decode(getApplication(), uri!!, sessionTarget) }
                 if (frame == null) {
-                    say("原图读不出来", error = true)
+                    sayError(
+                        AppError(
+                            code = AppErrorCode.IMG_READ_FAILED,
+                            reason = "原图无法解码",
+                            suggestion = "请确认原始照片未被移动或损坏",
+                            rawDetail = readNote,
+                        ),
+                    )
                     announce(status)
-                    busy = false
                     return@launch
                 }
+                val ingest = withContext(Dispatchers.Default) {
+                    val pixels = frame.toIngestPixels()
+                    val w = frame.width
+                    val h = frame.height
+                    frame.recycle()
+                    Triple(pixels, w, h)
+                }
                 withContext(native) {
-                    handle.open(
-                        frame.toIngestPixels(), frame.width, frame.height, openingDelta(raw = false),
-                    )
+                    val s = handle.open(ingest.first, ingest.second, ingest.third, openingDelta(raw = false))
+                    if (s == null) openNativeError = handle.lastError
+                    s
                 }
             }
-            if (opened == null) {
-                say(if (file != null && isRaw(file)) failureText(true) else "导出失败：${engine?.lastError}", error = true)
+            val activeSession = opened
+            if (activeSession == null) {
+                val err = if (file != null && isRaw(file)) {
+                    classifyOpenFailure(raw = true)
+                } else {
+                    AppError(
+                        code = AppErrorCode.IMG_OPEN_FAILED,
+                        reason = "导出会话创建失败",
+                        suggestion = "请尝试 3200 尺寸或在设置中导出诊断日志",
+                        rawDetail = openNativeError.ifBlank { extractReportError().orEmpty() },
+                    )
+                }
+                sayError(err)
                 announce(status)
-                busy = false
                 return@launch
             }
-            Diag.log("GPU", "source export memory before render: ${handle.memoryReport}")
+            val memBefore = withContext(native) { handle.memoryReport }
+            Diag.log("GPU", "source export memory before render: $memBefore")
             exportProgress = ExportProgressUi(8, "准备冲印", estimate)
             val started = System.currentTimeMillis()
-            // `preview` renders at 3400 (the tier the app was built around);
-            // a request for the source's own size has to ask for `full`, or the
-            // long decode is thrown away by a 3400 px render.
-            // The source was decoded to `target`, so the render has to be
-            // `full` (= the source's own size) for any target above the
-            // 3400 px `preview` tier, or the long decode is thrown away.
             val tier = if (target == 0 || target > 3400) "full" else "preview"
             var failure = ""
             val targetEstimate = estimateExport(target)
             val estimatedPixels =
                 targetEstimate.width.toLong() * targetEstimate.height.toLong()
-            val largeSource = (file?.let(::isRaw) == true || debugForceTiledExport) &&
-                (target == 0 || estimatedPixels > 16_000_000L)
+            val largeSource = (estimatedPixels > 16_000_000L) ||
+                (file?.let(::isRaw) == true && target == 0) ||
+                debugForceTiledExport
             val baseExportParams = delta()
-            val cropX = baseExportParams.optDouble("geometry_crop_x", 0.0)
-            val cropY = baseExportParams.optDouble("geometry_crop_y", 0.0)
             val cropW = baseExportParams.optDouble("geometry_crop_w", 1.0)
             val cropH = baseExportParams.optDouble("geometry_crop_h", 1.0)
             val croppedWidth = (frameW * cropW).roundToInt().coerceAtLeast(1)
@@ -1662,7 +1860,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 renderSourceTiled(
                     handle,
                     file,
-                    opened,
+                    activeSession,
                     baseExportParams,
                     outputWidth,
                     outputHeight,
@@ -1671,16 +1869,15 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } else {
                 val renderTask = async(native) {
-                    opened.setParams(baseExportParams.toString())
-                    val bitmap = opened.render(tier, true)
-                    // Thread-local error: read it before leaving this thread.
+                    activeSession.setParams(baseExportParams.toString())
+                    val bitmap = activeSession.render(tier, true)
                     if (bitmap == null) failure = handle.lastError.orEmpty()
                     bitmap
                 }
                 val renderStarted = System.currentTimeMillis()
                 while (!renderTask.isCompleted) {
                     delay(120)
-                    val raw = opened.progressPercent()
+                    val raw = activeSession.progressPercent()
                     val elapsed = System.currentTimeMillis() - renderStarted
                     val percent = if (raw > 0f) {
                         (10f + raw * 0.80f).roundToInt()
@@ -1690,8 +1887,9 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                     exportProgress = ExportProgressUi(percent, "冲印中", estimate)
                 }
                 val rendered = renderTask.await()
-                val renderProgress = runCatching { JSONObject(opened.progressJson()) }
-                    .getOrDefault(JSONObject())
+                val renderProgress = withContext(native) {
+                    runCatching { JSONObject(activeSession.progressJson()) }.getOrDefault(JSONObject())
+                }
                 Diag.log(
                     "EXPORT",
                     "whole render auto_exposure_ev=" +
@@ -1727,21 +1925,24 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             }
             val renderedOut = tiled.first
             failure = tiled.second
-            withContext(native) { opened.close() }
-            val out = if (renderedOut != null && target != 0 &&
+            withContext(NonCancellable + native) { activeSession.close() }
+            opened = null
+            out = if (renderedOut != null && target != 0 &&
                 estimate.width > 0 && estimate.height > 0 &&
                 (renderedOut.width != estimate.width || renderedOut.height != estimate.height)
             ) {
-                runCatching {
-                    Bitmap.createScaledBitmap(
-                        renderedOut,
-                        estimate.width,
-                        estimate.height,
-                        true,
-                    )
-                }.getOrNull()?.also { scaled ->
-                    if (scaled !== renderedOut) renderedOut.recycle()
-                } ?: renderedOut
+                withContext(Dispatchers.Default) {
+                    runCatching {
+                        Bitmap.createScaledBitmap(
+                            renderedOut,
+                            estimate.width,
+                            estimate.height,
+                            true,
+                        )
+                    }.getOrNull()?.also { scaled ->
+                        if (scaled !== renderedOut) renderedOut.recycle()
+                    } ?: renderedOut
+                }
             } else {
                 renderedOut
             }
@@ -1751,59 +1952,88 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                     "${System.currentTimeMillis() - started} ms -> " +
                     (out?.let { "${it.width}x${it.height}" } ?: "null"),
             )
-            if (out == null) {
+            val finalBitmap = out
+            if (finalBitmap == null) {
                 val message = failure
-                Diag.log("GPU", "source export failed; memory after render: ${handle.memoryReport}")
-                if (message.contains("VkResult -4") || message.contains("device lost", true)) {
-                    // A lost Vulkan device poisons the engine that owned it:
-                    // every later dispatch fails the same way. Say which size
-                    // did it, then build a new engine so the app is usable.
-                    // The source's own long edge, for the MP figure below.
+                val memAfter = withContext(native) { handle.memoryReport }
+                Diag.log("GPU", "source export failed; memory after render: $memAfter")
+                if (AppError.isVulkanDeviceLost(message)) {
                     val edge = if (target == 0) lastSourceEdge else target
                     val size = if (target == 0) "片源原尺寸" else "${target} 长边"
-                    say("GPU 在${size}上掉线了：这台手机撑不住这个尺寸，正在重建引擎…", error = true)
-                    announce(status)
-                    // 3:2 frames: MP = edge * (edge / 1.5) / 1e6, so the long
-                    // edge alone gives a figure close enough to name the wall.
                     val mp = if (edge > 0) "（约 ${edge * edge / 1_500_000} MP）" else ""
-                    recoverEngine(
-                        "GPU 掉线了：${size}${mp}触发了显卡驱动限制或长任务超时。已重建引擎，导出长边退回 3200。",
+                    sayError(
+                        AppError(
+                            code = AppErrorCode.VK_DEVICE_LOST,
+                            reason = "GPU 在${size}上掉线",
+                            suggestion = "正在重建引擎，导出长边将退回 3200",
+                            rawDetail = message,
+                        ),
                     )
-                    busy = false
+                    announce(status)
+                    recoverEngine(
+                        "[${AppErrorCode.VK_DEVICE_LOST.id}] ${size}${mp}触发 GPU 限制或超时 · 已重建引擎并退回 3200",
+                    )
                     return@launch
                 }
-                say("导出失败：$message", error = true)
+                val err = when {
+                    message.contains("无法分配") -> AppError(
+                        code = AppErrorCode.EXP_OOM,
+                        reason = "手机内存不足，无法分配该尺寸成片",
+                        suggestion = "请降低导出长边后重试",
+                        rawDetail = message,
+                    )
+                    message.contains("片边") -> AppError(
+                        code = AppErrorCode.EXP_OVERSCAN_FAILED,
+                        reason = "片边合成失败",
+                        suggestion = "可尝试改用 3200 尺寸或关闭片边后导出",
+                        rawDetail = message,
+                    )
+                    else -> AppError.classifyRenderFailure(message, forExport = true)
+                }
+                sayError(err)
                 announce(status)
-                busy = false
                 return@launch
             }
+            var writeSuccess = false
             if (to == ExportTarget.Share) {
                 exportProgress = ExportProgressUi(96, "写入成片", estimate)
-                // The bitmap goes to cacheDir and leaves through the app's own
-                // FileProvider: a share target cannot read another app's
-                // files, and a MediaStore uri would also put the print in the
-                // gallery, which is the other menu item's job.
-                val cached = withContext(Dispatchers.IO) { Assets.saveToShare(getApplication(), out) }
-                val shared = cached != null && Assets.shareImage(getApplication(), cached)
-                say(
-                    when {
-                        cached == null -> "写入分享文件失败"
-                        shared -> "已打开分享（${out.width}x${out.height}）"
-                        else -> "分享失败：没有可用的目标"
-                    },
-                    !shared,
-                )
+                when (val res = withContext(Dispatchers.IO) { Assets.saveToShare(getApplication(), finalBitmap) }) {
+                    is Assets.SaveResult.Ok -> {
+                        val shared = Assets.shareImage(getApplication(), res.value)
+                        if (shared) {
+                            writeSuccess = true
+                            say("已打开分享（${finalBitmap.width}x${finalBitmap.height}）")
+                        } else {
+                            sayError(
+                                AppError(
+                                    code = AppErrorCode.EXP_SAVE_SHARE,
+                                    reason = "未找到可接收分享的应用",
+                                    suggestion = "请改用「保存到相册」",
+                                ),
+                            )
+                        }
+                    }
+                    is Assets.SaveResult.Err -> sayError(res.error)
+                }
             } else {
                 exportProgress = ExportProgressUi(96, "写入相册", estimate)
-                val saved = withContext(Dispatchers.IO) { Assets.saveToGallery(getApplication(), out) }
-                say(if (saved != null) "已存入相册：$saved" else "写入相册失败", saved == null)
+                when (val res = withContext(Dispatchers.IO) { Assets.saveToGallery(getApplication(), finalBitmap) }) {
+                    is Assets.SaveResult.Ok -> {
+                        writeSuccess = true
+                        say("已存入相册：${res.value}")
+                    }
+                    is Assets.SaveResult.Err -> sayError(res.error)
+                }
             }
             announce(status)
             onDone(status)
-            exportProgress = ExportProgressUi(100, "已完成", estimate)
-            delay(650)
-            busy = false
+            if (writeSuccess) {
+                exportProgress = ExportProgressUi(100, "已完成", estimate)
+                delay(650)
+            }
             } finally {
+                opened?.let { s -> withContext(NonCancellable + native) { s.close() } }
+                out?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
                 exportProgress = null
                 busy = false
             }
@@ -1861,6 +2091,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         val meterSample = Bitmap.createScaledBitmap(meterFrame, 64, 64, true)
         val meterPixels = IntArray(64 * 64)
         meterSample.getPixels(meterPixels, 0, 64, 0, 0, 64, 64)
+        if (meterSample !== meterFrame) meterSample.recycle()
         val meterMean = DoubleArray(3)
         for (pixel in meterPixels) {
             meterMean[0] += (pixel shr 16) and 0xFF
@@ -1936,6 +2167,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
 
+        var delivered = false
         try {
             var coreTop = 0
             var tileIndex = 0
@@ -2003,12 +2235,13 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                     "分片冲印 $tileIndex/$tileCount",
                 )
             }
+            delivered = true
             result to ""
         } catch (t: Throwable) {
-            result.recycle()
             null to (t.message ?: t.toString())
         } finally {
-            meterFrame.recycle()
+            if (!delivered && !result.isRecycled) result.recycle()
+            if (!meterFrame.isRecycled) meterFrame.recycle()
         }
     }
 
@@ -2179,49 +2412,33 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         if (cleanTemplate != null && cleanTemplate.width == template.width &&
             cleanTemplate.height == template.height
         ) {
-            val count = template.width * template.height
-            val basePixels = IntArray(count)
-            val cleanPixels = IntArray(count)
-            template.getPixels(basePixels, 0, template.width, 0, 0, template.width, template.height)
-            cleanTemplate.getPixels(
-                cleanPixels,
-                0,
-                cleanTemplate.width,
-                0,
-                0,
-                cleanTemplate.width,
-                cleanTemplate.height,
-            )
-            val overlayPixels = IntArray(count)
-            var changed = 0
-            for (i in 0 until count) {
-                val a = basePixels[i]
-                val b = cleanPixels[i]
-                val dr = kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF))
-                val dg = kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF))
-                val db = kotlin.math.abs((a and 0xFF) - (b and 0xFF))
-                if (dr + dg + db >= 24) {
-                    overlayPixels[i] = a
-                    changed += 1
+            val tw = template.width
+            val th = template.height
+            val baseRow = IntArray(tw)
+            val cleanRow = IntArray(tw)
+            val overlayRow = IntArray(tw)
+            val overlay = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+            var changed = 0L
+            for (y in 0 until th) {
+                template.getPixels(baseRow, 0, tw, 0, y, tw, 1)
+                cleanTemplate.getPixels(cleanRow, 0, tw, 0, y, tw, 1)
+                overlayRow.fill(0)
+                for (x in 0 until tw) {
+                    val a = baseRow[x]
+                    val b = cleanRow[x]
+                    val dr = kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF))
+                    val dg = kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF))
+                    val db = kotlin.math.abs((a and 0xFF) - (b and 0xFF))
+                    if (dr + dg + db >= 24) {
+                        overlayRow[x] = a
+                        changed += 1L
+                    }
                 }
+                overlay.setPixels(overlayRow, 0, tw, 0, y, tw, 1)
             }
             Diag.log(
                 "EXPORT",
-                "edge-print overlay changed=${changed * 100.0 / count}%",
-            )
-            val overlay = Bitmap.createBitmap(
-                template.width,
-                template.height,
-                Bitmap.Config.ARGB_8888,
-            )
-            overlay.setPixels(
-                overlayPixels,
-                0,
-                template.width,
-                0,
-                0,
-                template.width,
-                template.height,
+                "edge-print overlay changed=${changed * 100.0 / (tw.toLong() * th.toLong())}%",
             )
             canvas.drawBitmap(overlay, null, Rect(0, 0, finalW, finalH), paint)
             overlay.recycle()
@@ -2243,30 +2460,42 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         exportLongEdge = 3200
         persist()
         postOpenNotice = notice
-        runCatching { session?.let { s -> withContext(native) { s.close() } } }
+        val oldSession = session
+        val oldEngine = engine
         session = null
+        engine = null
         ticket.incrementAndGet()
         preview = null
         clearInspection()
         clearComparison()
-        runCatching { engine?.release() }
-        engine = null
         ready = false
+        withContext(NonCancellable + native) {
+            runCatching { oldSession?.close() }
+            runCatching { oldEngine?.release() }
+        }
         val context = getApplication<Application>()
         val dir = withContext(Dispatchers.IO) { Assets.ensureEngine(context) }
-        val created = withContext(native) { EngineHandle.create(dir.absolutePath) }
+        val rebuilt = withContext(native) {
+            val created = EngineHandle.create(dir.absolutePath)
+            val info = if (created.isReady) Engine.nativeBuildInfo() else created.lastError
+            created to info
+        }
+        val (created, info) = rebuilt
         engine = created
         ready = created.isReady
-        engineInfo = withContext(native) {
-            if (created.isReady) Engine.nativeBuildInfo() else created.lastError
-        }
+        engineInfo = info
         Diag.log("ENGINE", "rebuilt after a lost device: ready=$ready")
         if (!created.isReady) {
-            say("引擎重建失败：${created.lastError}", error = true)
+            sayError(
+                AppError(
+                    code = AppErrorCode.ENG_REBUILD_FAILED,
+                    reason = "GPU 掉线后引擎重建失败",
+                    suggestion = "请重启应用后重试",
+                    rawDetail = info,
+                ),
+            )
             return
         }
-        // Back on screen at the size that already worked, with the frame still
-        // loaded, so trying a smaller export is one tap away.
         if (notice == null) say("引擎已重建，导出长边回到 3200")
         val file = lastFile
         val uri = lastUri
@@ -2275,11 +2504,22 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         renders.close()
+        openJob?.cancel()
+        exportJob?.cancel()
         inspectionJob?.cancel()
         comparisonJob?.cancel()
         benchmarkJob?.cancel()
-        session?.let { s -> s.close() }
-        engine?.release()
+        estimateCacheJob?.cancel()
+        val oldSession = session
+        val oldEngine = engine
+        session = null
+        engine = null
+        // Enqueue teardown on the single native dispatcher so any in-flight JNI
+        // call finishes before the underlying C++ handles are destroyed.
+        CoroutineScope(native).launch {
+            runCatching { oldSession?.close() }
+            runCatching { oldEngine?.release() }
+        }
     }
 
     /**
@@ -2307,13 +2547,19 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         val scale = longEdge.toFloat() / maxOf(decoded.width, decoded.height)
-        if (scale >= 1f) decoded
-        else Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * scale).toInt().coerceAtLeast(1),
-            (decoded.height * scale).toInt().coerceAtLeast(1),
-            true,
-        )
+        val scaled = if (scale >= 1f) {
+            decoded
+        } else {
+            val out = Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (out !== decoded) decoded.recycle()
+            out
+        }
+        applyOrientation(scaled, exifOrientation(file))
     }.getOrElse {
         readNote = "读不了 ${file.name}：${it.message ?: it.javaClass.simpleName}"
         null
@@ -2335,13 +2581,19 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         val scale = longEdge.toFloat() / maxOf(decoded.width, decoded.height)
-        if (scale >= 1f) decoded
-        else Bitmap.createScaledBitmap(
-            decoded,
-            (decoded.width * scale).toInt().coerceAtLeast(1),
-            (decoded.height * scale).toInt().coerceAtLeast(1),
-            true,
-        )
+        val scaled = if (scale >= 1f) {
+            decoded
+        } else {
+            val out = Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (out !== decoded) decoded.recycle()
+            out
+        }
+        applyOrientation(scaled, exifOrientation(uri))
     }.getOrElse {
         readNote = "读不了这张照片：${it.message ?: it.javaClass.simpleName}"
         null

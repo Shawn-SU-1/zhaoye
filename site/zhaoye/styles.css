@@ -684,10 +684,13 @@ h2 { font: 600 clamp(32px, 4vw, 54px)/1.13 "Noto Serif SC", "Songti SC", serif; 
   transform: translateY(14px) scale(.94);
   transition: opacity .28s ease, transform .34s cubic-bezier(.22,1,.36,1);
 }
-.photo-lightbox img.is-changing { opacity: .25; transform: translateY(4px) scale(.985); }
 .photo-lightbox.is-open img {
   opacity: 1;
   transform: translateY(0) scale(1);
+}
+.photo-lightbox.is-open img.is-changing {
+  opacity: .25;
+  transform: translateY(4px) scale(.985);
 }
 .lightbox-nav {
   position: fixed;

@@ -10,9 +10,11 @@ Group=www-data
 WorkingDirectory=/opt/zhaoye-analytics
 Environment=PYTHONUNBUFFERED=1
 Environment=ZHAOYE_ANALYTICS_DB=/var/lib/zhaoye-analytics/analytics.db
+EnvironmentFile=-/etc/zhaoye-analytics.env
 StateDirectory=zhaoye-analytics
 StateDirectoryMode=0750
-ExecStart=/usr/local/python3.9/bin/gunicorn --workers 1 --threads 2 --bind 127.0.0.1:8090 app:app
+ExecStart=/usr/local/python3.9/bin/gunicorn --workers 1 --threads 8 --timeout 30 --graceful-timeout 10 --bind 127.0.0.1:8090 app:app
+MemoryMax=256M
 Restart=on-failure
 RestartSec=3
 PrivateTmp=true

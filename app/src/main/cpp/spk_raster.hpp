@@ -97,6 +97,7 @@ public:
 
 private:
     struct Seg { double x0, y0, x1, y1; };   // a contour edge, in canvas pixels
+    struct Hit { double x; int dir; };
     void emit_contour(std::vector<double>& pts);   // flushed by fill_path
     void push_point(double x, double y);           // user -> device
 
@@ -108,6 +109,8 @@ private:
     double text_m_[2] = {1, -1};   // {x scale, y scale}
     std::vector<double> path_;     // device-space polyline, one contour at a time
     std::vector<Seg> edges_;       // flattened, device space, for the scan filler
+    std::vector<Hit> hits_;        // reusable scanline crossings buffer
+    std::vector<double> acc_;      // reusable per-pixel row coverage accumulator
     bool have_subpath_ = false;
 };
 

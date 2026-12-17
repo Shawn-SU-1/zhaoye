@@ -15,26 +15,41 @@ namespace spk {
 struct Pipeline::Timer {
     Timer(Pipeline* p, const char* label) : p_(p), label_(label) {
         if (p_->progress_) {
-            p_->progress_->stage = label_;
+            if (p_->progress_->lock) {
+                std::lock_guard<std::mutex> lk(*p_->progress_->lock);
+                p_->progress_->stage = label_;
+            } else {
+                p_->progress_->stage = label_;
+            }
             if (p_->progress_->detailed) start_ = std::chrono::steady_clock::now();
         }
     }
     ~Timer() {
         if (!p_->progress_) return;
-        if (p_->progress_->detailed) {
+        double ms = 0.0;
+        const bool detailed = p_->progress_->detailed;
+        if (detailed) {
             // Wait for the work this node encoded, so the number is GPU time
             // and not encode time. Costs the batching for the whole run.
             std::string error;
             p_->gpu_->flush(error);
-            const double ms = std::chrono::duration<double, std::milli>(
+            ms = std::chrono::duration<double, std::milli>(
                 std::chrono::steady_clock::now() - start_).count();
-            p_->progress_->node_ms[label_] += ms;
         }
-        p_->progress_->fired += 1;
-        if (p_->progress_->live_pct && p_->progress_->total_nodes > 0) {
-            const double pct = 100.0 * double(p_->progress_->fired) /
-                               double(p_->progress_->total_nodes);
-            p_->progress_->live_pct->store(std::min(100.0, std::max(0.0, pct)));
+        auto finish = [&]() {
+            if (detailed) p_->progress_->node_ms[label_] += ms;
+            p_->progress_->fired += 1;
+            if (p_->progress_->live_pct && p_->progress_->total_nodes > 0) {
+                const double pct = 100.0 * double(p_->progress_->fired) /
+                                   double(p_->progress_->total_nodes);
+                p_->progress_->live_pct->store(std::min(100.0, std::max(0.0, pct)));
+            }
+        };
+        if (p_->progress_->lock) {
+            std::lock_guard<std::mutex> lk(*p_->progress_->lock);
+            finish();
+        } else {
+            finish();
         }
     }
     Pipeline* p_;

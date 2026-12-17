@@ -29,7 +29,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261101-gallery7">
+  <link rel="stylesheet" href="styles.css?v=20261211-1">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -41,7 +41,7 @@
       "downloadUrl": "https://github.com/Shawn-SU-1/zhaoye/releases/latest",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Android 8.0+",
-      "softwareVersion": "0.2.5",
+      "softwareVersion": "0.2.6",
       "softwareRequirements": "arm64-v8a, Vulkan 1.1",
       "isAccessibleForFree": true,
       "offers": {
@@ -140,7 +140,7 @@
           <a class="button quiet" href="/guides/android-film-darkroom/">使用说明</a>
         </div>
         <div class="meta-line">
-          <span id="version-badge">v0.2.5</span>
+          <span id="version-badge">v0.2.6</span>
           <span>arm64-v8a</span>
           <span>Android 8.0+</span>
           <span>Vulkan 1.1</span>
@@ -303,27 +303,27 @@
         <article class="download-card featured">
           <span class="tag">网盘</span>
           <h3>蓝奏云</h3>
-          <p>固定文件夹分享，密码 <b>23nt</b>。</p>
+          <p>固定文件夹分享，密码 <b id="lanzou-password">23nt</b>。</p>
           <a class="button primary full" id="lanzou-link" href="https://wwbjy.lanzouv.com/b0hebl34b" rel="noreferrer">打开蓝奏云</a>
         </article>
         <article class="download-card">
           <span class="tag">网盘</span>
           <h3>百度网盘</h3>
-          <p>提取码 <b>h1ec</b>，适合已有百度网盘客户端的用户。</p>
+          <p>提取码 <b id="baidu-password">h1ec</b>，适合已有百度网盘客户端的用户。</p>
           <a class="button quiet full" id="baidu-link" href="https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec" rel="noreferrer">打开百度网盘</a>
         </article>
         <article class="download-card">
           <span class="tag">国际线路</span>
           <h3>GitHub APK</h3>
           <p>GitHub 正式 Release 中的 arm64-v8a 安装包。</p>
-          <a class="button quiet full" id="github-release" href="https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.5/Zhaoye-0.2.5-arm64-v8a.apk" rel="noreferrer">下载 GitHub APK</a>
+          <a class="button quiet full" id="github-release" href="https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6/Zhaoye-0.2.6-arm64-v8a.apk" rel="noreferrer">下载 GitHub APK</a>
         </article>
       </div>
 
       <div class="checksum">
         <div>
           <span>APK SHA-256</span>
-          <code id="sha256">fd2bf48e199d2c41976b82438fbf387da03c875010f6250c6c51c6c599996258</code>
+          <code id="sha256">e5dd902ec9e9148d3ccc1ad64a115fe64127cd3af97a3ac606d9ff6cab3bc979</code>
         </div>
         <button id="copy-hash" type="button">复制校验值</button>
       </div>
@@ -340,11 +340,11 @@
           <a class="github-star-link" id="github-star" href="https://github.com/Shawn-SU-1/zhaoye" target="_blank" rel="noreferrer">
             <span>★</span>
             <b>GitHub Star</b>
-            <small id="star-count">3 Stars · 登录后点 Star</small>
+            <small id="star-count">5 Stars · 登录后点 Star</small>
           </a>
           <div class="carousel-controls" aria-label="更新记录翻页">
             <button id="changes-prev" type="button" aria-label="上一版">←</button>
-            <span id="changes-position">1 / 5</span>
+            <span id="changes-position">1 / 8</span>
             <button id="changes-next" type="button" aria-label="下一版">→</button>
           </div>
         </div>
@@ -398,13 +398,13 @@
     <button class="lightbox-close" type="button" aria-label="关闭">×</button>
     <button class="lightbox-nav lightbox-prev" type="button" aria-label="上一张照片">←</button>
     <button class="lightbox-nav lightbox-next" type="button" aria-label="下一张照片">→</button>
-    <img id="lightbox-image" src="" alt="">
+    <img id="lightbox-image" alt="">
     <div class="lightbox-caption">
       <span id="lightbox-index">01 / 11</span>
       <b id="lightbox-name"></b>
     </div>
   </div>
 
-  <script src="app.js?v=20261101-gallery7"></script>
+  <script src="app.js?v=20261217-1"></script>
 </body>
 </html>

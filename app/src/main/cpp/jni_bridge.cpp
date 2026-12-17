@@ -9,10 +9,12 @@
 
 #include <libraw/libraw.h>
 
+#include <algorithm>
 #include <cstdint>
-#include <new>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -58,10 +60,41 @@ double now_ms() {
 // RAW decoding reports through an out-parameter rather than a second return
 // value: the session handle is the result, and the caller wants the decode
 // numbers (camera, sizes, timings) alongside it.
+std::string json_escape(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (unsigned char ch : input) {
+        switch (ch) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned int>(ch));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(ch));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+std::string json_error(const std::string& message) {
+    return "{\"error\":\"" + json_escape(message) + "\"}";
+}
+
 // The three faces the edge print asks for by PostScript name. They ship inside
 // assets/engine/fonts, so Assets.kt unpacks them next to the profiles and the
 // kernels; the buffers must outlive the process because stb_truetype keeps
-// pointers into them.
+// pointers into them. Load once so engine recovery never reallocates live blobs.
+std::once_flag g_fonts_once;
 std::vector<unsigned char> g_font_sans, g_font_bold, g_font_mono;
 
 bool read_file(const std::string& path, std::vector<unsigned char>& out) {
@@ -79,21 +112,20 @@ bool read_file(const std::string& path, std::vector<unsigned char>& out) {
 }
 
 void load_fonts(const std::string& dir) {
-    const std::string fonts = dir + "/fonts/";
-    bool ok = read_file(fonts + "DroidSans.ttf", g_font_sans);
-    ok &= read_file(fonts + "DroidSans-Bold.ttf", g_font_bold);
-    ok &= read_file(fonts + "DroidSansMono.ttf", g_font_mono);
-    if (!ok) {
-        // A missing face is not fatal: the edge print measures from a fallback
-        // advance and draws nothing, which is what the engine did before the
-        // port. Say so once so the log explains an empty rebate.
-        LOGE("fonts: cannot read the three faces from %s", fonts.c_str());
-    }
-    spk::port::set_font_blob(spk::port::kFaceSans, g_font_sans.data(), int(g_font_sans.size()));
-    spk::port::set_font_blob(spk::port::kFaceSansBold, g_font_bold.data(), int(g_font_bold.size()));
-    spk::port::set_font_blob(spk::port::kFaceMono, g_font_mono.data(), int(g_font_mono.size()));
-    LOGI("fonts: sans=%zu bold=%zu mono=%zu bytes, ready=%d", g_font_sans.size(), g_font_bold.size(),
-         g_font_mono.size(), int(spk::port::fonts_ready()));
+    std::call_once(g_fonts_once, [&dir]() {
+        const std::string fonts = dir + "/fonts/";
+        bool ok = read_file(fonts + "DroidSans.ttf", g_font_sans);
+        ok &= read_file(fonts + "DroidSans-Bold.ttf", g_font_bold);
+        ok &= read_file(fonts + "DroidSansMono.ttf", g_font_mono);
+        if (!ok) {
+            LOGE("fonts: cannot read the three faces from %s", fonts.c_str());
+        }
+        spk::port::set_font_blob(spk::port::kFaceSans, g_font_sans.data(), int(g_font_sans.size()));
+        spk::port::set_font_blob(spk::port::kFaceSansBold, g_font_bold.data(), int(g_font_bold.size()));
+        spk::port::set_font_blob(spk::port::kFaceMono, g_font_mono.data(), int(g_font_mono.size()));
+        LOGI("fonts: sans=%zu bold=%zu mono=%zu bytes, ready=%d", g_font_sans.size(), g_font_bold.size(),
+             g_font_mono.size(), int(spk::port::fonts_ready()));
+    });
 }
 
 void set_info(JNIEnv* env, jobjectArray info, const std::string& text) {
@@ -158,15 +190,22 @@ Java_com_shawn_zhaoye_Engine_nativeOpen(JNIEnv* env, jclass, jlong handle,
                                            jfloatArray pixels, jint width, jint height,
                                            jstring delta_json) {
     auto* engine = reinterpret_cast<spk_engine*>(handle);
-    if (!engine || !pixels) return 0;
+    if (!engine || !pixels || width <= 0 || height <= 0) return 0;
 
     const jsize length = env->GetArrayLength(pixels);
-    if (length < width * height * 3) {
-        LOGE("pixel buffer too small: %d < %d", length, width * height * 3);
+    const int64_t required = static_cast<int64_t>(width) * static_cast<int64_t>(height) * 3;
+    if (required <= 0 || static_cast<int64_t>(length) < required) {
+        LOGE("pixel buffer too small: %d < %lld", length, static_cast<long long>(required));
         return 0;
     }
-    std::vector<float> buffer(static_cast<size_t>(length));
-    env->GetFloatArrayRegion(pixels, 0, length, buffer.data());
+    std::vector<float> buffer;
+    try {
+        buffer.resize(static_cast<size_t>(required));
+    } catch (const std::bad_alloc&) {
+        LOGE("nativeOpen out of memory for %dx%d", width, height);
+        return 0;
+    }
+    env->GetFloatArrayRegion(pixels, 0, static_cast<jsize>(required), buffer.data());
 
     spk_image image{};
     image.data = buffer.data();
@@ -197,8 +236,10 @@ Java_com_shawn_zhaoye_Engine_nativeSetParams(JNIEnv* env, jclass, jlong handle,
     std::string out = reply ? reply : "{}";
     free_result_json(reply);
     if (status != SPK_OK) {
-        LOGE("spk_set_params failed: %s", spk_last_error(h->engine));
-        out = "{\"error\":\"" + std::string(spk_last_error(h->engine)) + "\"}";
+        const char* raw_err = spk_last_error(h->engine);
+        const std::string err = raw_err ? raw_err : "parameter update failed";
+        LOGE("spk_set_params failed: %s", err.c_str());
+        out = json_error(err);
     }
     return to_jstring(env, out);
 }
@@ -264,7 +305,14 @@ Java_com_shawn_zhaoye_Engine_nativeRender(JNIEnv* env, jclass, jlong handle,
     }
 
     const size_t pixel_count = static_cast<size_t>(result.width) * result.height;
-    std::vector<uint8_t> out(8 + pixel_count * 4);
+    std::vector<uint8_t> out;
+    try {
+        out.resize(8 + pixel_count * 4);
+    } catch (const std::bad_alloc&) {
+        LOGE("nativeRender out of memory for %ux%u", result.width, result.height);
+        spk_result_free(&result);
+        return nullptr;
+    }
     const int32_t w = static_cast<int32_t>(result.width);
     const int32_t hgt = static_cast<int32_t>(result.height);
     std::memcpy(out.data(), &w, 4);
@@ -273,10 +321,10 @@ Java_com_shawn_zhaoye_Engine_nativeRender(JNIEnv* env, jclass, jlong handle,
         const uint16_t* row = result.rgba16 + static_cast<size_t>(y) * result.row_stride_px * 4;
         uint8_t* dst = out.data() + 8 + static_cast<size_t>(y) * result.width * 4;
         for (uint32_t x = 0; x < result.width; ++x) {
-            dst[x * 4 + 0] = static_cast<uint8_t>(row[x * 4 + 0] >> 8);
-            dst[x * 4 + 1] = static_cast<uint8_t>(row[x * 4 + 1] >> 8);
-            dst[x * 4 + 2] = static_cast<uint8_t>(row[x * 4 + 2] >> 8);
-            dst[x * 4 + 3] = static_cast<uint8_t>(row[x * 4 + 3] >> 8);
+            dst[x * 4 + 0] = static_cast<uint8_t>((static_cast<uint32_t>(row[x * 4 + 0]) * 255u + 32768u) >> 16);
+            dst[x * 4 + 1] = static_cast<uint8_t>((static_cast<uint32_t>(row[x * 4 + 1]) * 255u + 32768u) >> 16);
+            dst[x * 4 + 2] = static_cast<uint8_t>((static_cast<uint32_t>(row[x * 4 + 2]) * 255u + 32768u) >> 16);
+            dst[x * 4 + 3] = static_cast<uint8_t>((static_cast<uint32_t>(row[x * 4 + 3]) * 255u + 32768u) >> 16);
         }
     }
     spk_result_free(&result);
@@ -331,7 +379,7 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     LibRaw raw;
     int st = raw.open_file(file.c_str());
     if (st != LIBRAW_SUCCESS) {
-        set_info(env, info, std::string("{\"error\":\"open: ") + LibRaw::strerror(st) + "\"}");
+        set_info(env, info, json_error(std::string("open: ") + LibRaw::strerror(st)));
         LOGE("libraw open: %s", LibRaw::strerror(st));
         return 0;
     }
@@ -376,7 +424,7 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     const double t1 = now_ms();
     st = raw.unpack();
     if (st != LIBRAW_SUCCESS) {
-        set_info(env, info, std::string("{\"error\":\"unpack: ") + LibRaw::strerror(st) + "\"}");
+        set_info(env, info, json_error(std::string("unpack: ") + LibRaw::strerror(st)));
         raw.recycle();
         return 0;
     }
@@ -385,7 +433,7 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     const double t2 = now_ms();
     st = raw.dcraw_process();
     if (st != LIBRAW_SUCCESS) {
-        set_info(env, info, std::string("{\"error\":\"process: ") + LibRaw::strerror(st) + "\"}");
+        set_info(env, info, json_error(std::string("process: ") + LibRaw::strerror(st)));
         raw.recycle();
         return 0;
     }
@@ -395,17 +443,31 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     const double t3 = now_ms();
     libraw_processed_image_t* image = raw.dcraw_make_mem_image(&mem_error);
     if (!image) {
-        set_info(env, info, "{\"error\":\"demosaic output unavailable\"}");
+        set_info(env, info, json_error("demosaic output unavailable"));
         raw.recycle();
         return 0;
     }
     const double t_convert = now_ms() - t3;
 
     const uint32_t src_w = image->width, src_h = image->height;
+    const uint64_t expected_bytes = static_cast<uint64_t>(src_w) * src_h * 3u * sizeof(uint16_t);
+    if (image->type != LIBRAW_IMAGE_BITMAP || image->colors != 3 || image->bits != 16 ||
+        src_w == 0 || src_h == 0 || static_cast<uint64_t>(image->data_size) < expected_bytes) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "unsupported RAW layout (type=%d colors=%u bits=%u size=%ux%u bytes=%u)",
+                      int(image->type), unsigned(image->colors), unsigned(image->bits),
+                      src_w, src_h, unsigned(image->data_size));
+        set_info(env, info, json_error(msg));
+        LOGE("%s", msg);
+        raw.dcraw_clear_mem(image);
+        raw.recycle();
+        return 0;
+    }
     const uint32_t long_edge_src = src_w > src_h ? src_w : src_h;
     const double scale = edge > 0 ? static_cast<double>(edge) / static_cast<double>(long_edge_src) : 1.0;
-    const uint32_t dst_w = scale >= 1.0 ? src_w : static_cast<uint32_t>(src_w * scale);
-    const uint32_t dst_h = scale >= 1.0 ? src_h : static_cast<uint32_t>(src_h * scale);
+    const uint32_t dst_w = scale >= 1.0 ? src_w : std::max(1u, static_cast<uint32_t>(src_w * scale));
+    const uint32_t dst_h = scale >= 1.0 ? src_h : std::max(1u, static_cast<uint32_t>(src_h * scale));
 
     // One pass: box-average down and emit the float RGB `spk_open` wants. The
     // intermediate float frame at source size is never materialised.
@@ -413,35 +475,53 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     try {
         rgb.resize(static_cast<size_t>(dst_w) * dst_h * 3);
     } catch (const std::bad_alloc&) {
-        set_info(env, info, "{\"error\":\"out of memory for the float frame\"}");
+        set_info(env, info, json_error("out of memory for the float frame"));
         raw.dcraw_clear_mem(image);
         raw.recycle();
         return 0;
     }
     const auto* src = reinterpret_cast<const uint16_t*>(image->data);
     const double t4 = now_ms();
-    for (uint32_t y = 0; y < dst_h; ++y) {
-        const uint32_t y0 = static_cast<uint32_t>(static_cast<uint64_t>(y) * src_h / dst_h);
-        uint32_t y1 = static_cast<uint32_t>(static_cast<uint64_t>(y + 1) * src_h / dst_h);
-        if (y1 <= y0) y1 = y0 + 1;
+    if (dst_w == src_w && dst_h == src_h) {
+        const size_t total_samples = static_cast<size_t>(src_w) * src_h * 3;
+        constexpr float kInv16 = 1.0f / 65535.0f;
+        float* dst = rgb.data();
+        for (size_t i = 0; i < total_samples; ++i) {
+            dst[i] = static_cast<float>(src[i]) * kInv16;
+        }
+    } else {
+        std::vector<uint32_t> x0_lut(dst_w);
+        std::vector<uint32_t> x1_lut(dst_w);
         for (uint32_t x = 0; x < dst_w; ++x) {
             const uint32_t x0 = static_cast<uint32_t>(static_cast<uint64_t>(x) * src_w / dst_w);
             uint32_t x1 = static_cast<uint32_t>(static_cast<uint64_t>(x + 1) * src_w / dst_w);
-            if (x1 <= x0) x1 = x0 + 1;
-            uint32_t acc[3] = {0, 0, 0};
-            uint32_t n = 0;
-            for (uint32_t sy = y0; sy < y1; ++sy) {
-                const uint16_t* row = src + (static_cast<size_t>(sy) * src_w + x0) * 3;
-                for (uint32_t sx = x0; sx < x1; ++sx, row += 3) {
-                    acc[0] += row[0]; acc[1] += row[1]; acc[2] += row[2];
-                    ++n;
+            if (x1 <= x0) x1 = std::min(src_w, x0 + 1);
+            x0_lut[x] = x0;
+            x1_lut[x] = x1;
+        }
+        for (uint32_t y = 0; y < dst_h; ++y) {
+            const uint32_t y0 = static_cast<uint32_t>(static_cast<uint64_t>(y) * src_h / dst_h);
+            uint32_t y1 = static_cast<uint32_t>(static_cast<uint64_t>(y + 1) * src_h / dst_h);
+            if (y1 <= y0) y1 = std::min(src_h, y0 + 1);
+            float* dst_row = rgb.data() + static_cast<size_t>(y) * dst_w * 3;
+            for (uint32_t x = 0; x < dst_w; ++x) {
+                const uint32_t x0 = x0_lut[x];
+                const uint32_t x1 = x1_lut[x];
+                uint64_t acc[3] = {0, 0, 0};
+                uint64_t n = 0;
+                for (uint32_t sy = y0; sy < y1; ++sy) {
+                    const uint16_t* row = src + (static_cast<size_t>(sy) * src_w + x0) * 3;
+                    for (uint32_t sx = x0; sx < x1; ++sx, row += 3) {
+                        acc[0] += row[0]; acc[1] += row[1]; acc[2] += row[2];
+                        ++n;
+                    }
                 }
+                float* dst = dst_row + static_cast<size_t>(x) * 3;
+                const float inv = 1.0f / (static_cast<float>(n) * 65535.0f);
+                dst[0] = static_cast<float>(acc[0]) * inv;
+                dst[1] = static_cast<float>(acc[1]) * inv;
+                dst[2] = static_cast<float>(acc[2]) * inv;
             }
-            float* dst = rgb.data() + (static_cast<size_t>(y) * dst_w + x) * 3;
-            const float inv = 1.0f / (static_cast<float>(n) * 65535.0f);
-            dst[0] = static_cast<float>(acc[0]) * inv;
-            dst[1] = static_cast<float>(acc[1]) * inv;
-            dst[2] = static_cast<float>(acc[2]) * inv;
         }
     }
     const double t_down = now_ms() - t4;
@@ -457,19 +537,23 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     spk_session* session = spk_open(engine, &input, delta.empty() ? "{}" : delta.c_str(), &reply);
     free_result_json(reply);
     if (!session) {
-        set_info(env, info, "{\"error\":\"spk_open rejected the decoded frame\"}");
-        LOGE("spk_open(raw) failed: %s", spk_last_error(engine));
+        const char* raw_err = spk_last_error(engine);
+        const std::string err = (raw_err && raw_err[0]) ? raw_err : "spk_open rejected the decoded frame";
+        set_info(env, info, json_error(err));
+        LOGE("spk_open(raw) failed: %s", err.c_str());
         return 0;
     }
 
     const double total = now_ms() - t0;
-    char summary[512];
+    const std::string camera = json_escape(camera_make + " " + camera_model);
+    const std::string libraw_ver = json_escape(LibRaw::version() ? LibRaw::version() : "");
+    char summary[640];
     std::snprintf(summary, sizeof(summary),
-                  "{\"libraw\":\"%s\",\"camera\":\"%s %s\",\"raw\":\"%ux%u\","
+                  "{\"libraw\":\"%s\",\"camera\":\"%s\",\"raw\":\"%ux%u\","
                   "\"decoded\":\"%ux%u\",\"downscaled\":\"%ux%u\","
                   "\"unpack_ms\":%.0f,\"process_ms\":%.0f,\"convert_ms\":%.0f,"
                   "\"downscale_ms\":%.0f,\"total_ms\":%.0f}",
-                  LibRaw::version(), camera_make.c_str(), camera_model.c_str(),
+                  libraw_ver.c_str(), camera.c_str(),
                   open_w, open_h, src_w, src_h, dst_w, dst_h,
                   t_unpack, t_process, t_convert, t_down, total);
     set_info(env, info, summary);

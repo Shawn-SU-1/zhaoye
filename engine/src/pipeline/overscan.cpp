@@ -1380,8 +1380,8 @@ const char* const* tiny_glyph(const std::string& text, size_t& i) {
 // skeleton, zero slashed: sampling "PRO400H" and "145 3" on a 5 x 7 grid
 // gives exactly those glyphs, on 7 x 9 it gives mush), with RDP's III as three strokes in one cell.
 const char* const* matrix57_glyph(const std::string& text, size_t& i) {
-    static char buf[7][6];
-    static const char* rows[7];
+    thread_local char buf[7][6];
+    thread_local const char* rows[7];
     // three plain strokes in one cell, no bars across them (the owner, 2026-10-04: "the I in real 120
     // should be just three straight lines without the extending outward side"; RDPIII_645.png)
     static const uint8_t kRoman3[7] = {0x15, 0x15, 0x15, 0x15, 0x15, 0x15, 0x15};
@@ -2022,7 +2022,10 @@ void imprint_groups(const OverscanLayout& L, const Params& params, double frame_
                     tail.font = light_tail ? "HelveticaNeue-Medium" : "HelveticaNeue-Bold";
                     tail.size_mm = size; tail.hscale = 1.05; tail.tracking_mm = light_tail ? 0.08 : 0.03;
                     tail.t = t_top;
-                    if (sp != std::string::npos) tail.text = all.substr(all.find_first_not_of(' ', sp));
+                    if (sp != std::string::npos) {
+                        const size_t next = all.find_first_not_of(' ', sp);
+                        if (next != std::string::npos) tail.text = all.substr(next);
+                    }
                     const double gap = tail.text.empty() ? 0.0 : kNameGap;
                     const double wnum = text_width(num.font, size, num.text, num.tracking_mm, num.hscale);
                     const double whead = text_width(head.font, size, head.text, head.tracking_mm, head.hscale);
@@ -2318,9 +2321,6 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
             light_weights(*colour_, *blob_, film_sensitivity_edge_, params_.film.info.reference_illuminant,
                           2700.0, true, rear, L.date_rgb);
         }
-        canvas.h = in.h; canvas.w = in.w; canvas.c = 3;
-        canvas.buf = gpu_->alloc(canvas.bytes(), error);
-        if (!canvas.buf) return false;
         double s[3] = {1, 1, 1}, z[3] = {0, 0, 0};
         if (!blur_.affine(in, s, z, canvas, error)) return false;
     }

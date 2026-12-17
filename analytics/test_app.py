@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Unit tests for the Zhaoye first-party visitor analytics backend."""
+
+from __future__ import annotations
+
+import importlib
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ANALYTICS_DIR = Path(__file__).resolve().parent
+if str(ANALYTICS_DIR) not in sys.path:
+    sys.path.insert(0, str(ANALYTICS_DIR))
+
+
+def _ensure_flask_or_shim() -> bool:
+    """Use real Flask when installed; otherwise provide a minimal in-process shim for unit tests."""
+    try:
+        import flask  # noqa: F401
+        return True
+    except ModuleNotFoundError:
+        pass
+
+    class _G:
+        def __init__(self) -> None:
+            self._store: dict[str, object] = {}
+
+        def __contains__(self, key: str) -> bool:
+            return key in self._store
+
+        def __getattr__(self, key: str):
+            try:
+                return self._store[key]
+            except KeyError as exc:
+                raise AttributeError(key) from exc
+
+        def __setattr__(self, key: str, value: object) -> None:
+            if key == "_store":
+                super().__setattr__(key, value)
+            else:
+                self._store[key] = value
+
+        def pop(self, key: str, default=None):
+            return self._store.pop(key, default)
+
+        def reset(self) -> None:
+            self._store.clear()
+
+    class _Headers(dict):
+        def get(self, key: str, default=None):
+            target = key.lower()
+            for k, v in self.items():
+                if k.lower() == target:
+                    return v
+            return default
+
+    class _Request:
+        headers: _Headers = _Headers()
+        remote_addr: str = "127.0.0.1"
+
+    class _Response:
+        def __init__(self, payload, status_code: int = 200) -> None:
+            self._payload = payload
+            self.status_code = status_code
+
+        def get_json(self):
+            return self._payload
+
+    g_obj = _G()
+    req_obj = _Request()
+
+    def jsonify(payload):
+        return _Response(payload, 200)
+
+    class _TestClient:
+        def __init__(self, flask_app: "_Flask") -> None:
+            self._app = flask_app
+
+        def _dispatch(self, method: str, path: str, headers=None, environ_base=None, json=None):
+            req_obj.headers = _Headers(headers or {})
+            req_obj.remote_addr = (environ_base or {}).get("REMOTE_ADDR", "127.0.0.1")
+            g_obj.reset()
+            handler = self._app._routes[(method, path)]
+            try:
+                result = handler()
+            finally:
+                for fn in self._app._teardowns:
+                    fn(None)
+                g_obj.reset()
+            if isinstance(result, tuple):
+                resp, code = result
+                resp.status_code = code
+                return resp
+            return result
+
+        def get(self, path: str, **kwargs):
+            return self._dispatch("GET", path, **kwargs)
+
+        def post(self, path: str, **kwargs):
+            return self._dispatch("POST", path, **kwargs)
+
+    class _Flask:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.config: dict[str, object] = {}
+            self._routes: dict[tuple[str, str], object] = {}
+            self._teardowns: list[object] = []
+
+        def get(self, path: str):
+            def deco(fn):
+                self._routes[("GET", path)] = fn
+                return fn
+            return deco
+
+        def post(self, path: str):
+            def deco(fn):
+                self._routes[("POST", path)] = fn
+                return fn
+            return deco
+
+        def teardown_appcontext(self, fn):
+            self._teardowns.append(fn)
+            return fn
+
+        def test_client(self) -> _TestClient:
+            return _TestClient(self)
+
+    shim = types.ModuleType("flask")
+    shim.Flask = _Flask
+    shim.g = g_obj
+    shim.request = req_obj
+    shim.jsonify = jsonify
+    sys.modules["flask"] = shim
+    return False
+
+
+_USING_REAL_FLASK = _ensure_flask_or_shim()
+
+
+class AnalyticsAppTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self._tmpdir.name) / "test-analytics.db"
+        os.environ["ZHAOYE_ANALYTICS_DB"] = str(self.db_path)
+        os.environ.pop("ZHAOYE_ALLOWED_ORIGINS", None)
+        os.environ.pop("ZHAOYE_TRUSTED_PROXIES", None)
+
+        if "app" in sys.modules:
+            del sys.modules["app"]
+        self.mod = importlib.import_module("app")
+        self.client = self.mod.app.test_client()
+
+    def tearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    def test_health(self) -> None:
+        resp = self.client.get("/health")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_json(), {"ok": True})
+
+    def test_origin_enforcement_and_no_hardcoded_ip(self) -> None:
+        self.assertEqual(self.mod.ALLOWED_ORIGINS, {"https://zhaoye.8889.hair"})
+        # Missing Origin must be rejected (prevents direct curl abuse).
+        r_missing = self.client.post("/api/zhaoye/visit", json={})
+        self.assertEqual(r_missing.status_code, 403)
+        # Disallowed origin (including old raw IP) must be rejected.
+        r_bad = self.client.post(
+            "/api/zhaoye/visit",
+            headers={"Origin": "http://121.41.166.23"},
+            json={},
+        )
+        self.assertEqual(r_bad.status_code, 403)
+
+    def test_untrusted_proxy_cannot_spoof_x_real_ip(self) -> None:
+        with mock.patch.object(self.mod, "lookup_consensus", return_value=None):
+            with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+                # Remote addr 198.51.100.10 is NOT in TRUSTED_PROXIES -> X-Real-IP ignored.
+                r1 = self.client.post(
+                    "/api/zhaoye/visit",
+                    headers={
+                        "Origin": "https://zhaoye.8889.hair",
+                        "X-Real-IP": "1.1.1.1",
+                    },
+                    environ_base={"REMOTE_ADDR": "198.51.100.10"},
+                    json={},
+                )
+                self.assertEqual(r1.status_code, 200)
+                self.assertTrue(r1.get_json()["recorded"])
+
+                # Same untrusted remote trying a spoofed X-Real-IP must still hit rate limit!
+                r2 = self.client.post(
+                    "/api/zhaoye/visit",
+                    headers={
+                        "Origin": "https://zhaoye.8889.hair",
+                        "X-Real-IP": "8.8.8.8",
+                    },
+                    environ_base={"REMOTE_ADDR": "198.51.100.10"},
+                    json={},
+                )
+                self.assertEqual(r2.status_code, 200)
+                self.assertFalse(r2.get_json()["recorded"])
+
+    def test_trusted_proxy_uses_x_real_ip_and_boot_time_not_throttled(self) -> None:
+        fake_geo = {
+            "location": "东京",
+            "country": "日本",
+            "country_code": "JP",
+            "lat": 35.68,
+            "lon": 139.76,
+        }
+        # Simulate monotonic() == 1.0 (< VISIT_GAP_SECONDS) right after boot.
+        with mock.patch.object(self.mod.time, "monotonic", return_value=1.0), \
+             mock.patch.object(self.mod, "lookup_consensus", return_value=fake_geo), \
+             mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=12):
+            r1 = self.client.post(
+                "/api/zhaoye/visit",
+                headers={
+                    "Origin": "https://zhaoye.8889.hair",
+                    "X-Real-IP": "1.1.1.1",
+                },
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                json={},
+            )
+            self.assertEqual(r1.status_code, 200)
+            body = r1.get_json()
+            self.assertTrue(body["recorded"])
+            self.assertEqual(body["views"], 1)
+            self.assertEqual(body["visitors"], 1)
+            self.assertEqual(body["cities"], 1)
+            self.assertEqual(body["locations"][0]["location"], "东京")
+
+    def test_non_global_ips_skip_geo_lookup(self) -> None:
+        with mock.patch.object(self.mod, "lookup_consensus") as spy_geo, \
+             mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            for non_global in ("169.254.1.1", "224.0.0.1", "203.0.113.42"):
+                r = self.client.post(
+                    "/api/zhaoye/visit",
+                    headers={
+                        "Origin": "https://zhaoye.8889.hair",
+                        "X-Real-IP": non_global,
+                    },
+                    environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                    json={},
+                )
+                self.assertEqual(r.status_code, 200)
+            spy_geo.assert_not_called()
+
+    def test_rate_limit_calls_stats_outside_lock(self) -> None:
+        lock_held_during_stats = []
+        orig_stats = self.mod.stats_payload
+
+        def spy_stats():
+            lock_held_during_stats.append(self.mod._rate_lock.locked())
+            return orig_stats()
+
+        with mock.patch.object(self.mod, "stats_payload", side_effect=spy_stats), \
+             mock.patch.object(self.mod, "lookup_consensus", return_value=None), \
+             mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            headers = {"Origin": "https://zhaoye.8889.hair", "X-Real-IP": "203.0.113.50"}
+            self.client.post("/api/zhaoye/visit", headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}, json={})
+            r2 = self.client.post("/api/zhaoye/visit", headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}, json={})
+            self.assertFalse(r2.get_json()["recorded"])
+            self.assertEqual(lock_held_during_stats, [False, False])
+
+    def test_rate_limit_pruning_prevents_unbounded_growth(self) -> None:
+        with mock.patch.object(self.mod, "RATE_LIMIT_MAX_ENTRIES", 5):
+            with self.mod._rate_lock:
+                for i in range(5):
+                    self.mod._last_request_by_visitor[f"old-{i}"] = 1.0
+                self.mod._prune_rate_limit_locked(now=100.0)
+                self.assertEqual(len(self.mod._last_request_by_visitor), 0)
+
+    def test_normalize_country_handles_ipinfo_iso_codes(self) -> None:
+        self.assertEqual(self.mod.normalize_country("CN", "CN"), ("中国", "CN"))
+        self.assertEqual(self.mod.normalize_country("JP", "JP"), ("日本", "JP"))
+        self.assertEqual(self.mod.normalize_country("Taiwan", "TW"), ("中国台湾", "TW"))
+        self.assertEqual(self.mod.normalize_country("Hong Kong", "HK"), ("中国香港", "HK"))
+        self.assertEqual(self.mod.normalize_country("Macau", "MO"), ("中国澳门", "MO"))
+
+    def test_lookup_consensus_primary_short_circuits_fallback(self) -> None:
+        calls = []
+
+        def fake_provider(name: str, ip: str):
+            calls.append(name)
+            if name == "ipwho.is":
+                return {
+                    "provider": "ipwho.is",
+                    "country": "中国",
+                    "country_code": "CN",
+                    "city": "东莞",
+                    "lat": 23.02,
+                    "lon": 113.75,
+                }
+            raise AssertionError("ipinfo.io should not be called when ipwho.is succeeds")
+
+        with mock.patch.object(self.mod, "lookup_provider", side_effect=fake_provider):
+            res = self.mod.lookup_consensus("203.0.113.1")
+            self.assertEqual(calls, ["ipwho.is"])
+            self.assertEqual(res["location"], "东莞")
+            self.assertEqual(res["country"], "中国")
+
+    def test_github_stars_async_backoff_does_not_block(self) -> None:
+        calls = []
+
+        def failing_fetch():
+            calls.append(1)
+            return None
+
+        with mock.patch.object(self.mod, "_fetch_github_stars_once", side_effect=failing_fetch):
+            # First call spawns background thread and returns None immediately.
+            self.assertIsNone(self.mod.github_stars())
+            # Wait briefly for worker thread to finish.
+            import time as _t
+            _t.sleep(0.05)
+            # Second call within backoff window must not trigger another fetch.
+            self.assertIsNone(self.mod.github_stars())
+            _t.sleep(0.05)
+            self.assertEqual(len(calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

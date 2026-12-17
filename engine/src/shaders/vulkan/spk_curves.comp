@@ -19,7 +19,7 @@ uint spk_global_index() {
 float interpolate(uint count, uint channel, float value) {
     float x0 = x_axis.value[channel];
     float x_last = x_axis.value[(count - 1u) * 3u + channel];
-    if (value <= x0) return y_axis.value[channel];
+    if (!(value > x0)) return y_axis.value[channel];
     if (value >= x_last) return y_axis.value[(count - 1u) * 3u + channel];
     uint lo = 0u, hi = count;
     while (lo < hi) {
@@ -27,7 +27,7 @@ float interpolate(uint count, uint channel, float value) {
         if (x_axis.value[mid * 3u + channel] <= value) lo = mid + 1u;
         else hi = mid;
     }
-    uint low = lo - 1u;
+    uint low = clamp(lo, 1u, count - 1u) - 1u;
     float fraction = (value - x_axis.value[low * 3u + channel])
                      * inverse_steps.value[low * 3u + channel];
     float y0 = y_axis.value[low * 3u + channel];
