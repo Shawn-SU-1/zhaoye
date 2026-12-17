@@ -24,8 +24,11 @@ const previous = document.querySelector("#changes-prev");
 const next = document.querySelector("#changes-next");
 const position = document.querySelector("#changes-position");
 const starCount = document.querySelector("#star-count");
+const langSwitcher = document.querySelector(".lang-switcher");
 const langToggle = document.querySelector("#lang-toggle");
 const langCode = document.querySelector("#lang-code");
+const langMenu = document.querySelector("#lang-menu");
+const langOptions = [...document.querySelectorAll("[data-lang-option]")];
 let cachedStars = fallback.stargazers_count;
 let liveStars = false;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -129,6 +132,147 @@ const EN_STRINGS = {
   lightbox_aria: "Full-size photo viewer",
 };
 
+const JA_STRINGS = {
+  page_title: "照夜 ZHAOYE｜Android フィルム暗室アプリ ダウンロード・更新履歴",
+  page_description: "照夜 ZHAOYE は Android 端末上でローカル動作する分光フィルム暗室アプリ。カメラ RAW 現像、フィルムエッジ、ライブプレビュー、高画素書き出しに対応。",
+  brand_aria: "照夜ホーム",
+  brand_name: "照夜 <b>ZHAOYE</b>",
+  nav_gallery: "作例",
+  nav_visitors: "足跡",
+  nav_download: "ダウンロード",
+  nav_changes: "更新履歴",
+  nav_about: "照夜について",
+  hero_title: "フィルターではなく、<br><em>暗室プリント。</em>",
+  hero_lede: "照夜は本物のフィルム分光応答、ネガ現像、印画紙カーブをスマートフォンに収めました。プリセットの色を被せるのではなく、光そのものから露光・現像・スキャンします。",
+  hero_download: "Android 版を入手",
+  hero_source: "ソースコード",
+  hero_guide: "使い方ガイド",
+  hero_screenshot_alt: "照夜シングルスクリーン暗室画面",
+  gallery_title: "冬を辿り、<br>山河を見る。",
+  gallery_intro: "前半6枚は日本の海辺、雪原、夜の街。後半5枚は九寨溝の彩池と雪解け水。すべて照夜アプリで現像し、元データは一切書き換えていません。",
+  gallery_prev_aria: "前の写真",
+  gallery_prev_btn: '<span aria-hidden="true">←</span> 前へ',
+  gallery_next_aria: "次の写真",
+  gallery_next_btn: '次へ <span aria-hidden="true">→</span>',
+  photo_01_alt: "冬の海沿いの線路",
+  photo_01_cap: "<span>01</span>冬の海辺<em>日本</em>",
+  photo_02_alt: "雪原の一本道",
+  photo_02_cap: "<span>02</span>雪原の道<em>日本</em>",
+  photo_03_alt: "東京の夜景",
+  photo_03_cap: "<span>03</span>夜の街へ<em>日本</em>",
+  photo_04_alt: "雪山と氷河",
+  photo_04_cap: "<span>04</span>氷河の断面<em>日本</em>",
+  photo_05_alt: "東京タワーの夜景",
+  photo_05_cap: "<span>05</span>東京の灯り<em>日本</em>",
+  photo_06_alt: "富士山と五重塔の夕暮れ",
+  photo_06_cap: "<span>06</span>富士暮色<em>日本</em>",
+  photo_07_alt: "九寨溝の翡翠色の湖と秋の森",
+  photo_07_cap: "<span>07</span>翡翠の海子<em>九寨溝</em>",
+  photo_08_alt: "冬の森を抜ける雪解け水",
+  photo_08_cap: "<span>08</span>雪水と林<em>九寨溝</em>",
+  photo_09_alt: "陽差しと山並みを映す湖面",
+  photo_09_cap: "<span>09</span>山映す湖<em>九寨溝</em>",
+  photo_10_alt: "冬林を流れる青い渓流",
+  photo_10_cap: "<span>10</span>森の青い流れ<em>九寨溝</em>",
+  photo_11_alt: "澄んだ湖水に覗く岩",
+  photo_11_cap: "<span>11</span>澄明の瞳<em>九寨溝</em>",
+  gallery_end_title: "色を被せるのではなく、<br>もう一度、現像を通す。",
+  gallery_end_cta: "照夜をダウンロード <span>↗</span>",
+  gallery_next_eyebrow: "下へ続く · VISITORS",
+  gallery_next_text: "誰かが訪れれば、光が残る。",
+  visitors_title: "誰かが訪れれば、<br>光が残る。",
+  visitors_intro: "閲覧数・ユニーク訪問者・おおよその都市のみを集計します。元の IP アドレスは記録せず、広告目的にも使用しません。",
+  stat_views: "総閲覧数",
+  stat_visitors: "訪問者数",
+  stat_cities: "訪問都市",
+  stat_updated: "最終訪問",
+  map_title: "ビジターマップ",
+  map_subtitle: "都市レベルの概算位置",
+  map_alt: "世界地図",
+  map_empty: "まだ訪問データがありません",
+  places_empty: "最初の訪問者を待っています",
+  download_title: "つながる経路から入手",
+  download_intro: "Lanzou Cloud・Baidu Netdisk・GitHub はすべて同一署名の正式版 APK です。旧版の上からそのまま更新できます。",
+  dl_tag_cloud: "クラウドミラー",
+  dl_tag_global: "グローバル直リンク",
+  dl_lanzou_title: "Lanzou Cloud",
+  dl_lanzou_desc: "固定共有フォルダ、パスワード ",
+  dl_period: "。",
+  dl_lanzou_cta: "Lanzou Cloud を開く",
+  dl_baidu_title: "Baidu Netdisk",
+  dl_baidu_desc_pre: "抽出コード ",
+  dl_baidu_desc_post: "。Baidu クライアントをご利用の方におすすめです。",
+  dl_baidu_cta: "Baidu Netdisk を開く",
+  dl_github_desc: "GitHub 公式 Release の arm64-v8a インストールパッケージ。",
+  dl_github_cta: "GitHub APK をダウンロード",
+  copy_hash: "SHA-256 をコピー",
+  changes_title: "すべての現像を、<br>タイムラインに残す。",
+  changes_intro: "最新版が左端です。スマホは横スワイプ、PC は矢印ボタンで閲覧できます。",
+  changes_controls_aria: "更新履歴のページ切替",
+  changes_prev_aria: "新しいバージョン",
+  changes_next_aria: "古いバージョン",
+  changes_track_aria: "過去の更新履歴",
+  changes_loading: "更新履歴を読み込み中…",
+  feat_1: "実測フィルム・印画紙プロファイル",
+  feat_2: "ドラッグ時の実エンジン高速描画",
+  feat_3: "高解像度プリント書き出し対応",
+  feat_4: "LibRaw 現像とフィルムエッジ再プリント",
+  about_title: "一枚のネガに、<br>もう一度光を。",
+  about_p1: "「照夜」は唐の玄宗の名馬『照夜白』に由来します。この手のひらサイズの暗室も、まず光を招き入れてこそ像が浮かび上がります。",
+  about_guide_link: "ガイドを読む：Android フィルム暗室、RAW からフィルムエッジまで ↗",
+  about_cert_label: "署名証明書 SHA-256：",
+  footer_cookie: "Cookie 設定",
+  privacy_dialog_aria: "Cookie とアクセス解析の設定",
+  close_aria: "閉じる",
+  privacy_title: "Cookie とアクセス統計",
+  privacy_desc: "同意いただくと匿名アクセスを1回記録し、IP 位置情報からおおよその都市をマップに表示します。元の IP は保存せず、広告には一切利用しません。",
+  privacy_essential: "必須のみ",
+  privacy_accept: "統計に同意",
+  lightbox_aria: "写真拡大ビューア",
+};
+
+const JA_COUNTRY_BY_CODE = {
+  CN: "中国",
+  HK: "中国香港",
+  MO: "中国マカオ",
+  TW: "中国台湾",
+  US: "アメリカ",
+  JP: "日本",
+  KR: "韓国",
+  SG: "シンガポール",
+  GB: "イギリス",
+  AU: "オーストラリア",
+  CA: "カナダ",
+  DE: "ドイツ",
+  FR: "フランス",
+  MY: "マレーシア",
+  TH: "タイ",
+  VN: "ベトナム",
+};
+
+const JA_CITY_NAMES = {
+  "新加坡": "シンガポール",
+  "洛杉矶": "ロサンゼルス",
+  "洛杉磯": "ロサンゼルス",
+  "華盛頓哥倫比亞特區": "ワシントンD.C.",
+  "华盛顿": "ワシントンD.C.",
+  "澳門": "マカオ",
+  "澳门": "マカオ",
+  "乌鲁木齐": "ウルムチ",
+  "烏魯木齊": "ウルムチ",
+  "渝中區": "重慶",
+  "重庆": "重慶",
+  "延邊朝鮮族自治州": "延辺",
+  "厦门": "アモイ",
+  "廈門": "アモイ",
+  "哈尔滨": "ハルビン",
+  "哈爾濱": "ハルビン",
+  "首尔": "ソウル",
+};
+
+const LANG_STRINGS = { en: EN_STRINGS, ja: JA_STRINGS };
+const LANG_BADGE_LABELS = { zh: "中文", en: "EN", ja: "日本語" };
+
 const EN_COUNTRY_BY_CODE = {
   CN: "China",
   HK: "Hong Kong, China",
@@ -229,10 +373,10 @@ const EN_CITY_NAMES = {
 
 function readInitialLang() {
   const param = new URLSearchParams(window.location.search).get("lang");
-  if (param === "en" || param === "zh") return param;
+  if (param === "en" || param === "zh" || param === "ja") return param;
   try {
     const stored = localStorage.getItem("zhaoye_lang");
-    if (stored === "en" || stored === "zh") return stored;
+    if (stored === "en" || stored === "zh" || stored === "ja") return stored;
   } catch {
     // Default to Chinese if storage is unavailable.
   }
@@ -320,9 +464,12 @@ observeReveal(document.querySelectorAll([
 
 function showStars(count, live) {
   const value = Number.isFinite(Number(count)) ? Number(count) : 0;
-  const formatted = new Intl.NumberFormat(currentLang === "en" ? "en-US" : "zh-CN").format(value);
+  const locale = currentLang === "en" ? "en-US" : currentLang === "ja" ? "ja-JP" : "zh-CN";
+  const formatted = new Intl.NumberFormat(locale).format(value);
   if (currentLang === "en") {
     starCount.textContent = `${formatted} Stars · ${live ? "Star on GitHub" : "Sign in to Star"}`;
+  } else if (currentLang === "ja") {
+    starCount.textContent = `${formatted} Stars · ${live ? "GitHub で Star" : "ログインして Star"}`;
   } else {
     starCount.textContent = `${formatted} Stars · ${live ? "点 Star" : "登录后点 Star"}`;
   }
@@ -352,12 +499,14 @@ copyHash?.addEventListener("click", async () => {
   const value = hashValue.textContent.trim();
   try {
     await navigator.clipboard.writeText(value);
-    copyHash.textContent = currentLang === "en" ? "Copied" : "已复制";
+    copyHash.textContent = currentLang === "en" ? "Copied" : currentLang === "ja" ? "コピー済み" : "已复制";
     setTimeout(() => {
-      copyHash.textContent = currentLang === "en" ? EN_STRINGS.copy_hash : (zhDefaults.text.get(copyHash) || "复制校验值");
+      const dict = LANG_STRINGS[currentLang];
+      copyHash.textContent = dict?.copy_hash || zhDefaults.text.get(copyHash) || "复制校验值";
     }, 1400);
   } catch {
-    window.prompt(currentLang === "en" ? "Copy SHA-256" : "复制 SHA-256", value);
+    const promptTitle = currentLang === "en" ? "Copy SHA-256" : currentLang === "ja" ? "SHA-256 をコピー" : "复制 SHA-256";
+    window.prompt(promptTitle, value);
   }
 });
 
@@ -387,7 +536,7 @@ function releaseCard(release, index) {
   if (index === 0) {
     const badge = document.createElement("span");
     badge.className = "latest-badge";
-    badge.textContent = currentLang === "en" ? "Latest" : "最新版本";
+    badge.textContent = currentLang === "en" ? "Latest" : currentLang === "ja" ? "最新版" : "最新版本";
     topline.appendChild(badge);
   }
 
@@ -502,7 +651,7 @@ function loadChangelog(lang) {
     renderChangelogReleases(changelogCache[lang]);
     return;
   }
-  const url = lang === "en" ? "changelog.en.json" : "changelog.json";
+  const url = lang === "en" ? "changelog.en.json" : lang === "ja" ? "changelog.ja.json" : "changelog.json";
   fetch(url, { cache: "no-store" })
     .then((response) => response.ok ? response.json() : Promise.reject())
     .then((releases) => {
@@ -511,13 +660,17 @@ function loadChangelog(lang) {
       renderChangelogReleases(releases);
     })
     .catch(() => {
-      if (lang === "en" && changelogCache.zh) {
+      if (lang !== "zh" && changelogCache.zh) {
         if (seq === changelogLoadSeq) renderChangelogReleases(changelogCache.zh);
         return;
       }
       if (seq !== changelogLoadSeq) return;
       cards = [];
-      const fallbackMsg = currentLang === "en" ? "Changelog temporarily unavailable" : "更新记录暂时不可用";
+      const fallbackMsg = currentLang === "en"
+        ? "Changelog temporarily unavailable"
+        : currentLang === "ja"
+          ? "更新履歴を一時的に読み込めません"
+          : "更新记录暂时不可用";
       track.innerHTML = `<article class="release-card release-loading">${fallbackMsg}</article>`;
       updateControls();
     });
@@ -684,30 +837,19 @@ document.addEventListener("keydown", (event) => {
 function updateGalleryPlayButton() {
   if (!galleryPlay) return;
   galleryPlay.setAttribute("aria-pressed", String(galleryAutoplayEnabled));
+  galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
   if (currentLang === "en") {
-    galleryPlay.setAttribute(
-      "aria-label",
-      galleryAutoplayEnabled ? "Pause autoplay" : "Start autoplay",
-    );
-    galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
+    galleryPlay.setAttribute("aria-label", galleryAutoplayEnabled ? "Pause autoplay" : "Start autoplay");
     galleryPlayLabel.textContent = galleryAutoplayEnabled ? "Pause" : "Autoplay";
-    if (galleryStatus) {
-      galleryStatus.textContent = galleryAutoplayEnabled
-        ? "Autoplay · 4s"
-        : "Autoplay paused";
-    }
+    if (galleryStatus) galleryStatus.textContent = galleryAutoplayEnabled ? "Autoplay · 4s" : "Autoplay paused";
+  } else if (currentLang === "ja") {
+    galleryPlay.setAttribute("aria-label", galleryAutoplayEnabled ? "自動再生を一時停止" : "自動再生を開始");
+    galleryPlayLabel.textContent = galleryAutoplayEnabled ? "一時停止" : "自動再生";
+    if (galleryStatus) galleryStatus.textContent = galleryAutoplayEnabled ? "自動再生中 · 4秒" : "自動再生停止中";
   } else {
-    galleryPlay.setAttribute(
-      "aria-label",
-      galleryAutoplayEnabled ? "暂停自动播放" : "开始自动播放",
-    );
-    galleryPlayIcon.textContent = galleryAutoplayEnabled ? "Ⅱ" : "▶";
+    galleryPlay.setAttribute("aria-label", galleryAutoplayEnabled ? "暂停自动播放" : "开始自动播放");
     galleryPlayLabel.textContent = galleryAutoplayEnabled ? "暂停播放" : "自动播放";
-    if (galleryStatus) {
-      galleryStatus.textContent = galleryAutoplayEnabled
-        ? "自动播放中 · 4 秒"
-        : "自动播放已暂停";
-    }
+    if (galleryStatus) galleryStatus.textContent = galleryAutoplayEnabled ? "自动播放中 · 4 秒" : "自动播放已暂停";
   }
 }
 
@@ -859,6 +1001,10 @@ function updateConsentStatusLabel() {
     if (current === "accepted") consentStatus.textContent = "Current: Analytics enabled";
     else if (current === "essential") consentStatus.textContent = "Current: Essential only";
     else consentStatus.textContent = "";
+  } else if (currentLang === "ja") {
+    if (current === "accepted") consentStatus.textContent = "現在：統計に同意済み";
+    else if (current === "essential") consentStatus.textContent = "現在：必須のみ";
+    else consentStatus.textContent = "";
   } else {
     if (current === "accepted") consentStatus.textContent = "当前：已同意匿名统计";
     else if (current === "essential") consentStatus.textContent = "当前：仅必要功能";
@@ -899,13 +1045,20 @@ function recentLabel(value) {
 }
 
 function localizedPlaceName(place) {
-  if (currentLang !== "en") {
+  if (currentLang === "zh") {
     return place.country && place.country !== place.location
       ? `${place.location} ${place.country}`
       : place.location;
   }
-  const city = EN_CITY_NAMES[place.location] || place.location;
   const code = String(place.country_code || "").toUpperCase();
+  if (currentLang === "ja") {
+    const city = JA_CITY_NAMES[place.location] || place.location;
+    const country = JA_COUNTRY_BY_CODE[code] || place.country;
+    if (!country || country === city) return city;
+    if (code === "HK" || code === "MO") return country;
+    return `${city}・${country}`;
+  }
+  const city = EN_CITY_NAMES[place.location] || place.location;
   const country = EN_COUNTRY_BY_CODE[code] || place.country;
   if (!country || country.toLowerCase() === city.toLowerCase()) return city;
   if (code === "HK" || code === "MO") return country;
@@ -980,7 +1133,11 @@ function renderPlaceTags(locations) {
     const name = document.createElement("span");
     const count = document.createElement("b");
     name.textContent = placeName;
-    count.textContent = currentLang === "en" ? `${place.visits}` : `${place.visits} 次`;
+    count.textContent = currentLang === "en"
+      ? `${place.visits}`
+      : currentLang === "ja"
+        ? `${place.visits} 回`
+        : `${place.visits} 次`;
     tag.style.animationDelay = `${Math.min(index, 12) * 32}ms`;
     tag.append(name, count);
     visitorPlaces.appendChild(tag);
@@ -993,6 +1150,10 @@ function renderPlaceTags(locations) {
       toggle.textContent = showAllPlaces
         ? "Show fewer"
         : `Show all ${locations.length} places`;
+    } else if (currentLang === "ja") {
+      toggle.textContent = showAllPlaces
+        ? "一部を折りたたむ"
+        : `全 ${locations.length} 地域を表示`;
     } else {
       toggle.textContent = showAllPlaces
         ? "收起部分地区"
@@ -1007,7 +1168,7 @@ function renderPlaceTags(locations) {
   if (!visitorPlaces.children.length) {
     const empty = document.createElement("span");
     empty.className = "place-empty";
-    empty.textContent = currentLang === "en" ? EN_STRINGS.places_empty : "等待第一位访客";
+    empty.textContent = LANG_STRINGS[currentLang]?.places_empty || "等待第一位访客";
     visitorPlaces.appendChild(empty);
   }
 }
@@ -1023,7 +1184,8 @@ function renderStats(data) {
     cachedStars = data.github_stars;
     showStars(cachedStars, true);
   }
-  const formatter = new Intl.NumberFormat(currentLang === "en" ? "en-US" : "zh-CN");
+  const locale = currentLang === "en" ? "en-US" : currentLang === "ja" ? "ja-JP" : "zh-CN";
+  const formatter = new Intl.NumberFormat(locale);
   statViews.textContent = formatter.format(data.views || 0);
   statVisitors.textContent = formatter.format(data.visitors || 0);
   statCities.textContent = formatter.format(data.cities || 0);
@@ -1048,7 +1210,9 @@ function renderStats(data) {
     const placeName = localizedPlaceName(place);
     marker.title = currentLang === "en"
       ? `${placeName} · ${place.visitors} ${place.visitors === 1 ? "visitor" : "visitors"} · ${place.visits} ${place.visits === 1 ? "visit" : "visits"}`
-      : `${placeName} · ${place.visitors} 位访客 · ${place.visits} 次访问`;
+      : currentLang === "ja"
+        ? `${placeName} · ${place.visitors} 名 · ${place.visits} 回訪問`
+        : `${placeName} · ${place.visitors} 位访客 · ${place.visits} 次访问`;
     marker.setAttribute("aria-label", marker.title);
     visitorMapPoints.appendChild(marker);
   }
@@ -1124,40 +1288,41 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+function setLangMenuOpen(open) {
+  if (!langMenu || !langToggle) return;
+  langMenu.hidden = !open;
+  langToggle.setAttribute("aria-expanded", String(open));
+}
+
 function applyLanguage(lang, persist = true) {
-  currentLang = lang === "en" ? "en" : "zh";
-  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
-  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+  currentLang = lang === "en" || lang === "ja" ? lang : "zh";
+  const dict = LANG_STRINGS[currentLang] || null;
+  document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
+  document.title = dict ? dict.page_title : zhDefaults.title;
   const metaDesc = document.querySelector('meta[name="description"]');
   if (metaDesc) {
-    metaDesc.setAttribute(
-      "content",
-      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
-    );
+    metaDesc.setAttribute("content", dict ? dict.page_description : zhDefaults.description);
   }
   zhDefaults.text.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n");
-    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.html.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.alt.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-alt");
-    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
   zhDefaults.aria.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
-  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
-  if (langToggle) {
-    langToggle.setAttribute(
-      "aria-label",
-      currentLang === "en" ? "切换为中文" : "Switch to English",
-    );
-  }
+  if (langCode) langCode.textContent = LANG_BADGE_LABELS[currentLang] || "中文";
+  langOptions.forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.langOption === currentLang));
+  });
   if (persist) {
     try {
       localStorage.setItem("zhaoye_lang", currentLang);
@@ -1175,48 +1340,67 @@ function applyLanguage(lang, persist = true) {
   }
 }
 
-langToggle?.addEventListener("click", () => {
-  applyLanguage(currentLang === "en" ? "zh" : "en");
+langToggle?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setLangMenuOpen(Boolean(langMenu?.hidden));
+});
+langOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyLanguage(btn.dataset.langOption || "zh");
+    setLangMenuOpen(false);
+  });
+});
+document.addEventListener("click", (event) => {
+  if (langMenu && !langMenu.hidden && !langSwitcher?.contains(event.target)) {
+    setLangMenuOpen(false);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
+    setLangMenuOpen(false);
+    langToggle?.focus();
+  }
 });
 
 applyLanguage(currentLang, false);
 
 refreshStats();
 window.setInterval(() => {
-  if (!document.hidden) function applyLanguage(lang, persist = true) {
-  currentLang = lang === "en" ? "en" : "zh";
-  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
-  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+  if (!document.hidden) function setLangMenuOpen(open) {
+  if (!langMenu || !langToggle) return;
+  langMenu.hidden = !open;
+  langToggle.setAttribute("aria-expanded", String(open));
+}
+
+function applyLanguage(lang, persist = true) {
+  currentLang = lang === "en" || lang === "ja" ? lang : "zh";
+  const dict = LANG_STRINGS[currentLang] || null;
+  document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
+  document.title = dict ? dict.page_title : zhDefaults.title;
   const metaDesc = document.querySelector('meta[name="description"]');
   if (metaDesc) {
-    metaDesc.setAttribute(
-      "content",
-      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
-    );
+    metaDesc.setAttribute("content", dict ? dict.page_description : zhDefaults.description);
   }
   zhDefaults.text.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n");
-    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.html.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.alt.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-alt");
-    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
   zhDefaults.aria.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
-  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
-  if (langToggle) {
-    langToggle.setAttribute(
-      "aria-label",
-      currentLang === "en" ? "切换为中文" : "Switch to English",
-    );
-  }
+  if (langCode) langCode.textContent = LANG_BADGE_LABELS[currentLang] || "中文";
+  langOptions.forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.langOption === currentLang));
+  });
   if (persist) {
     try {
       localStorage.setItem("zhaoye_lang", currentLang);
@@ -1234,8 +1418,26 @@ window.setInterval(() => {
   }
 }
 
-langToggle?.addEventListener("click", () => {
-  applyLanguage(currentLang === "en" ? "zh" : "en");
+langToggle?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setLangMenuOpen(Boolean(langMenu?.hidden));
+});
+langOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyLanguage(btn.dataset.langOption || "zh");
+    setLangMenuOpen(false);
+  });
+});
+document.addEventListener("click", (event) => {
+  if (langMenu && !langMenu.hidden && !langSwitcher?.contains(event.target)) {
+    setLangMenuOpen(false);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
+    setLangMenuOpen(false);
+    langToggle?.focus();
+  }
 });
 
 applyLanguage(currentLang, false);
@@ -1244,40 +1446,41 @@ refreshStats();
 }, 60_000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - lastStatsRefreshAt >= 60_000) {
-    function applyLanguage(lang, persist = true) {
-  currentLang = lang === "en" ? "en" : "zh";
-  document.documentElement.lang = currentLang === "en" ? "en" : "zh-CN";
-  document.title = currentLang === "en" ? EN_STRINGS.page_title : zhDefaults.title;
+    function setLangMenuOpen(open) {
+  if (!langMenu || !langToggle) return;
+  langMenu.hidden = !open;
+  langToggle.setAttribute("aria-expanded", String(open));
+}
+
+function applyLanguage(lang, persist = true) {
+  currentLang = lang === "en" || lang === "ja" ? lang : "zh";
+  const dict = LANG_STRINGS[currentLang] || null;
+  document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
+  document.title = dict ? dict.page_title : zhDefaults.title;
   const metaDesc = document.querySelector('meta[name="description"]');
   if (metaDesc) {
-    metaDesc.setAttribute(
-      "content",
-      currentLang === "en" ? EN_STRINGS.page_description : zhDefaults.description,
-    );
+    metaDesc.setAttribute("content", dict ? dict.page_description : zhDefaults.description);
   }
   zhDefaults.text.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n");
-    el.textContent = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.html.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal;
+    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   zhDefaults.alt.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-alt");
-    el.setAttribute("alt", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
   zhDefaults.aria.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", currentLang === "en" && EN_STRINGS[key] !== undefined ? EN_STRINGS[key] : zhVal);
+    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
-  if (langCode) langCode.textContent = currentLang === "en" ? "中文" : "EN";
-  if (langToggle) {
-    langToggle.setAttribute(
-      "aria-label",
-      currentLang === "en" ? "切换为中文" : "Switch to English",
-    );
-  }
+  if (langCode) langCode.textContent = LANG_BADGE_LABELS[currentLang] || "中文";
+  langOptions.forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.langOption === currentLang));
+  });
   if (persist) {
     try {
       localStorage.setItem("zhaoye_lang", currentLang);
@@ -1295,8 +1498,26 @@ document.addEventListener("visibilitychange", () => {
   }
 }
 
-langToggle?.addEventListener("click", () => {
-  applyLanguage(currentLang === "en" ? "zh" : "en");
+langToggle?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setLangMenuOpen(Boolean(langMenu?.hidden));
+});
+langOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyLanguage(btn.dataset.langOption || "zh");
+    setLangMenuOpen(false);
+  });
+});
+document.addEventListener("click", (event) => {
+  if (langMenu && !langMenu.hidden && !langSwitcher?.contains(event.target)) {
+    setLangMenuOpen(false);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
+    setLangMenuOpen(false);
+    langToggle?.focus();
+  }
 });
 
 applyLanguage(currentLang, false);

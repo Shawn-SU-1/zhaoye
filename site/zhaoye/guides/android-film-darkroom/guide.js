@@ -221,8 +221,93 @@ const GUIDE_EN = {
   g_lb_next: "Next screenshot",
 };
 
+const GUIDE_JA = {
+  page_title: "Android フィルム暗室アプリ｜スマホ RAW 現像とフィルムエッジ - 照夜",
+  g_back: "← 公式サイトへ",
+  g_back_aria: "照夜公式サイトへ戻る",
+  g_brand_aria: "照夜ホーム",
+  g_brand: "照夜 <b>ZHAOYE</b>",
+  g_nav_gallery: "作例",
+  g_nav_changes: "更新履歴",
+  g_nav_download: "ダウンロード",
+  g_hero_title: "Android の手のひら暗室：<br>RAW からフィルムエッジまで",
+  g_hero_lede: "照夜はプリセットを被せるフィルターではありません。分光フィルム応答・ネガ現像・印画紙カーブ・フィルムエッジを Android 端末上でローカル実行します。",
+  g_qs_title: "4 ステップで始める最初のプリント",
+  g_qs_sub: "元写真は読み取り専用。すべての調整とエッジは書き出し画像のみに反映され、元ファイルを上書きしません。",
+  g_s1_aria: "拡大表示：写真または RAW を開く",
+  g_s1_t1: "ギャラリーから選択",
+  g_s1_t2: "RAW も読み込み可能",
+  g_s1_title: "<b>01</b> 写真または RAW を開く",
+  g_s1_desc: "「開く」からギャラリーの JPEG/HEIF を選ぶか、ファイル選択でカメラ RAW を読み込みます。",
+  g_s2_aria: "拡大表示：フィルムと印画紙を選ぶ",
+  g_s2_t1: "フィルムへ切替",
+  g_s2_t2: "フィルムと印画紙を選択",
+  g_s2_title: "<b>02</b> フィルムと印画紙を選ぶ",
+  g_s2_desc: "「フィルム」タブで銘柄と印画紙を選択。フィルム変更に合わせて推奨印画紙とエッジ印字も自動同期します。",
+  g_s3_aria: "拡大表示：フォーマットとエッジ設定",
+  g_s3_t1: "エッジへ切替",
+  g_s3_t2: "画角とゲートを選択",
+  g_s3_title: "<b>03</b> ゲートとエッジを設定",
+  g_s3_desc: "フォーマット・フィルムゲート・パーフォレーションを選択。プレビューに即時反映され、印字と日付は常に前面に保たれます。",
+  g_s4_aria: "拡大表示：質感調整と書き出し",
+  g_s4_t1: "質感へ切替",
+  g_s4_t2: "粒状を調整",
+  g_s4_t3: "ハレーションを調整",
+  g_s4_title: "<b>04</b> 質感の仕上げと書き出し",
+  g_s4_desc: "「光影」「質感」で露出・粒状・ハレーションを微調整し、解像度を選んでギャラリーへ保存します。",
+  g_h_diff: "暗室現像と一般的なフィルターの違いは？",
+  g_p_diff: "一般的なフィルターは完成済み RGB 画像の色味を直接変えます。照夜は RAW から線形分光入力を受け取り、乳剤応答・ネガ現像を経て印画紙カーブで最終像を結びます。露出・銘柄・印画紙がハイライト・シャドウ・粒状・色再現に相互影響します。",
+  g_fig_cap: "照夜アプリで現像した九寨溝の作例",
+  g_h_fmt: "対応している写真形式は？",
+  g_p_fmt1: "JPEG・PNG・HEIF に加え、LibRaw が対応する各社カメラ RAW（Sony ARW、Nikon NEF、Canon CR2/CR3、DNG、Fujifilm RAF、Olympus ORF、Panasonic RW2 など）を扱えます。RAW は元画像サイズでローカル現像でき、通常写真も同じフィルム・印画紙パイプラインを通せます。",
+  g_p_fmt2: "書き出しは 3200・4800・6400・RAW 原寸の 4 段階。高画素時は GPU メモリに応じてオーバーラップタイル現像へ自動切替し、エッジ有効時でも解像感と正確なゲート比率を保ちます。",
+  g_h_wf: "スマホ完結の現像ワークフロー",
+  g_wf_1: "ギャラリーまたはファイルピッカーから JPEG・HEIF・カメラ RAW を読み込む。",
+  g_wf_2: "フィルム銘柄・印画紙・露出・カラーフィルターを選択する。",
+  g_wf_3: "ライブプレビューで確認し、長押しや分割比較で元写真と見比べる。",
+  g_wf_4: "フォーマット・ゲート・エッジ印字・日付・スキャン質感を設定する。",
+  g_wf_5: "長辺サイズを指定してギャラリーへ保存、または共有する。",
+  g_h_dev: "対応している Android 端末は？",
+  g_p_dev: "Android 8.0 以上・arm64-v8a・Vulkan 1.1 対応端末が必要です。分光計算はすべて端末 GPU 上で完結し、写真はサーバーへ送信されません。Snapdragon 8 シリーズでは滑らかなライブプレビューが可能で、旧世代 GPU には最適な設定案内が表示されます。",
+  g_h_faq: "よくある質問",
+  g_faq_q1: "インターネット接続は必要ですか？",
+  g_faq_a1: "いいえ。現像・プレビュー・書き出しはすべて端末内で完結します。通信は更新チェック時のみ使用します。",
+  g_faq_q2: "カメラの RAW ファイルをそのまま編集できますか？",
+  g_faq_a2: "はい。静的リンクした LibRaw で RAW をデコードし、ローカルで分光現像と高画素書き出しを実行します。",
+  g_faq_q3: "フィルムエッジや日付印字も付けられますか？",
+  g_faq_a3: "はい。選んだ画角・ゲート・フィルム銘柄に合わせて生成され、文字と日付は常に写真の上に鮮明に重なります。",
+  g_cta_dl: "照夜をダウンロード",
+  g_cta_gal: "作例をすべて見る",
+  g_aside_eyebrow: "基本情報",
+  g_dt_platform: "対応 OS",
+  g_dt_arch: "アーキテクチャ",
+  g_dt_gpu: "グラフィックス",
+  g_dt_mode: "処理方式",
+  g_dd_mode: "端末ローカル完結",
+  g_dt_ver: "最新バージョン",
+  g_gh_link: "GitHub Release を見る ↗",
+  g_toc_aria: "ガイド目次",
+  g_toc_title: "目次",
+  g_toc_1: "4 ステップ入門",
+  g_toc_2: "暗室とフィルターの違い",
+  g_toc_3: "対応フォーマット",
+  g_toc_4: "現像ワークフロー",
+  g_toc_5: "動作環境",
+  g_toc_6: "よくある質問",
+  g_footer_back: "公式サイトへ戻る",
+  g_lb_aria: "ガイド画像ビューア",
+  g_lb_close: "閉じる",
+  g_lb_prev: "前のスクリーンショット",
+  g_lb_next: "次のスクリーンショット",
+};
+
+const GUIDE_DICTS = { en: GUIDE_EN, ja: GUIDE_JA };
+const GUIDE_BADGE = { zh: "中文", en: "EN", ja: "日本語" };
+const guideLangSwitcher = document.querySelector(".lang-switcher");
 const guideLangToggle = document.querySelector("#lang-toggle");
 const guideLangCode = document.querySelector("#lang-code");
+const guideLangMenu = document.querySelector("#lang-menu");
+const guideLangOptions = [...document.querySelectorAll("[data-lang-option]")];
 const guideZhDefaults = {
   title: document.title,
   text: new Map(),
@@ -235,10 +320,10 @@ document.querySelectorAll("[data-i18n-aria]").forEach((el) => guideZhDefaults.ar
 
 function readGuideLang() {
   const param = new URLSearchParams(window.location.search).get("lang");
-  if (param === "en" || param === "zh") return param;
+  if (param === "en" || param === "zh" || param === "ja") return param;
   try {
     const stored = localStorage.getItem("zhaoye_lang");
-    if (stored === "en" || stored === "zh") return stored;
+    if (stored === "en" || stored === "zh" || stored === "ja") return stored;
   } catch {
     // Ignore storage errors.
   }
@@ -247,26 +332,33 @@ function readGuideLang() {
 
 let guideLang = readGuideLang();
 
+function setGuideLangMenuOpen(open) {
+  if (!guideLangMenu || !guideLangToggle) return;
+  guideLangMenu.hidden = !open;
+  guideLangToggle.setAttribute("aria-expanded", String(open));
+}
+
 function applyGuideLanguage(lang, persist = true) {
-  guideLang = lang === "en" ? "en" : "zh";
-  document.documentElement.lang = guideLang === "en" ? "en" : "zh-CN";
-  document.title = guideLang === "en" ? GUIDE_EN.page_title : guideZhDefaults.title;
+  guideLang = lang === "en" || lang === "ja" ? lang : "zh";
+  const dict = GUIDE_DICTS[guideLang] || null;
+  document.documentElement.lang = guideLang === "en" ? "en" : guideLang === "ja" ? "ja" : "zh-CN";
+  document.title = dict ? dict.page_title : guideZhDefaults.title;
   guideZhDefaults.text.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n");
-    el.textContent = guideLang === "en" && GUIDE_EN[key] !== undefined ? GUIDE_EN[key] : zhVal;
+    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   guideZhDefaults.html.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = guideLang === "en" && GUIDE_EN[key] !== undefined ? GUIDE_EN[key] : zhVal;
+    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
   });
   guideZhDefaults.aria.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", guideLang === "en" && GUIDE_EN[key] !== undefined ? GUIDE_EN[key] : zhVal);
+    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
-  if (guideLangCode) guideLangCode.textContent = guideLang === "en" ? "中文" : "EN";
-  if (guideLangToggle) {
-    guideLangToggle.setAttribute("aria-label", guideLang === "en" ? "切换为中文" : "Switch to English");
-  }
+  if (guideLangCode) guideLangCode.textContent = GUIDE_BADGE[guideLang] || "中文";
+  guideLangOptions.forEach((btn) => {
+    btn.setAttribute("aria-checked", String(btn.dataset.langOption === guideLang));
+  });
   if (persist) {
     try {
       localStorage.setItem("zhaoye_lang", guideLang);
@@ -279,8 +371,26 @@ function applyGuideLanguage(lang, persist = true) {
   }
 }
 
-guideLangToggle?.addEventListener("click", () => {
-  applyGuideLanguage(guideLang === "en" ? "zh" : "en");
+guideLangToggle?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setGuideLangMenuOpen(Boolean(guideLangMenu?.hidden));
+});
+guideLangOptions.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    applyGuideLanguage(btn.dataset.langOption || "zh");
+    setGuideLangMenuOpen(false);
+  });
+});
+document.addEventListener("click", (event) => {
+  if (guideLangMenu && !guideLangMenu.hidden && !guideLangSwitcher?.contains(event.target)) {
+    setGuideLangMenuOpen(false);
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && guideLangMenu && !guideLangMenu.hidden) {
+    setGuideLangMenuOpen(false);
+    guideLangToggle?.focus();
+  }
 });
 
 applyGuideLanguage(guideLang, false);

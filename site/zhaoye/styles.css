@@ -82,11 +82,14 @@ section[id] { scroll-margin-top: 90px; }
 .nav nav a.is-active { color: var(--amber); }
 .nav nav a:hover::after,
 .nav nav a.is-active::after { transform: scaleX(1); }
+.lang-switcher {
+  position: relative;
+  flex-shrink: 0;
+}
 .lang-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
   padding: 6px 11px;
   border: 1px solid rgba(230,180,95,.34);
   border-radius: 999px;
@@ -98,7 +101,8 @@ section[id] { scroll-margin-top: 90px; }
   cursor: pointer;
   transition: border-color .2s ease, background-color .2s ease, color .2s ease, transform .18s ease;
 }
-.lang-toggle:hover {
+.lang-toggle:hover,
+.lang-toggle[aria-expanded="true"] {
   border-color: var(--amber);
   background: rgba(230,180,95,.14);
   color: #fff6e6;
@@ -118,7 +122,66 @@ section[id] { scroll-margin-top: 90px; }
   color: var(--amber);
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: .05em;
+}
+.lang-toggle .lang-caret {
+  color: var(--faint);
+  font-size: 9px;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+.lang-toggle[aria-expanded="true"] .lang-caret {
+  transform: rotate(180deg);
+}
+.lang-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 90;
+  min-width: 146px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  border: 1px solid rgba(230,180,95,.36);
+  border-radius: 14px;
+  background: rgba(16,13,10,.96);
+  box-shadow: 0 20px 56px rgba(0,0,0,.62);
+  backdrop-filter: blur(16px);
+}
+.lang-menu[hidden] { display: none; }
+.lang-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--bone);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .16s ease, color .16s ease;
+}
+.lang-menu button:hover {
+  background: rgba(230,180,95,.12);
+  color: #fff6e6;
+}
+.lang-menu button[aria-checked="true"] {
+  background: rgba(230,180,95,.16);
+  color: var(--amber);
+  font-weight: 600;
+}
+.lang-menu button .lang-check {
+  font-size: 11px;
+  color: var(--amber);
+  opacity: 0;
+}
+.lang-menu button[aria-checked="true"] .lang-check {
+  opacity: 1;
 }
 
 .hero {
@@ -416,9 +479,10 @@ h2 { font: 600 clamp(32px, 4vw, 54px)/1.13 "Noto Serif SC", "Songti SC", serif; 
   min-height: 45px;
   background: rgba(15, 12, 9, .94);
 }
-.gallery-grid figcaption span { color: var(--amber); font: 9px/1 ui-monospace, monospace; }
+.gallery-grid figcaption span { color: var(--amber); font: 9px/1 ui-monospace, monospace; flex-shrink: 0; }
 .gallery-grid figcaption em {
   margin-left: auto;
+  flex-shrink: 0;
   color: var(--faint);
   font: 9px/1 ui-monospace, monospace;
   font-style: normal;
@@ -1506,6 +1570,137 @@ footer button:hover { color: var(--amber); }
   .lightbox-caption { max-width: calc(100vw - 112px); }
   .guide-screen { flex-basis: min(74vw, 250px); width: min(74vw, 250px); }
   .film-label { left: 0; }
+}
+
+/* ── English editorial typography refinements ── */
+html[lang="en"] body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+html[lang="en"] h1 {
+  font: 600 clamp(40px, 5.1vw, 66px)/1.07 "Iowan Old Style", Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  letter-spacing: -0.022em;
+  margin: 16px 0 22px;
+  text-wrap: balance;
+}
+html[lang="en"] h1 em {
+  font-style: italic;
+  font-weight: 500;
+}
+html[lang="en"] h2 {
+  font: 600 clamp(28px, 3.3vw, 44px)/1.14 "Iowan Old Style", Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  letter-spacing: -0.016em;
+  text-wrap: balance;
+}
+html[lang="en"] .hero-stamp {
+  top: -152px;
+}
+html[lang="en"] .hero-stamp span {
+  font-size: 48px;
+}
+html[lang="en"] .lede {
+  max-width: 530px;
+  font-size: 16px;
+  line-height: 1.72;
+  text-wrap: pretty;
+}
+html[lang="en"] .hero-actions {
+  gap: 10px;
+}
+html[lang="en"] .hero-actions .button {
+  padding: 0 18px;
+  font-size: 13.5px;
+}
+html[lang="en"] .section-head > p:last-child {
+  font-size: 15px;
+  line-height: 1.68;
+  text-wrap: pretty;
+}
+html[lang="en"] .gallery-grid figcaption {
+  font-size: 11.5px;
+  gap: 7px;
+  padding: 12px 13px;
+}
+html[lang="en"] .gallery-end h3 {
+  font-family: "Iowan Old Style", Georgia, "Palatino Linotype", serif;
+  font-size: 20px;
+  line-height: 1.38;
+  text-wrap: balance;
+}
+html[lang="en"] .visitor-stats span {
+  letter-spacing: .04em;
+}
+html[lang="en"] .download-card h3 {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+html[lang="en"] .download-card p {
+  font-size: 13px;
+  line-height: 1.62;
+}
+html[lang="en"] .release-card h3 {
+  font-size: 18px;
+  line-height: 1.36;
+  text-wrap: balance;
+}
+html[lang="en"] .release-summary,
+html[lang="en"] .release-group li {
+  line-height: 1.62;
+}
+html[lang="en"] .features b {
+  font-family: "Iowan Old Style", Georgia, "Palatino Linotype", serif;
+  font-size: 28px;
+}
+html[lang="en"] .features span {
+  font-size: 12px;
+  line-height: 1.52;
+}
+html[lang="en"] .about-copy p {
+  line-height: 1.72;
+}
+html[lang="en"] .guide-hero h1 {
+  font-size: clamp(32px, 4.4vw, 52px);
+  line-height: 1.12;
+}
+html[lang="en"] .guide-article p,
+html[lang="en"] .guide-article li {
+  line-height: 1.75;
+}
+@media (max-width: 480px) {
+  html[lang="en"] h1 { font-size: 36px; line-height: 1.1; }
+  html[lang="en"] .hero-stamp span { font-size: 36px; }
+}
+
+/* ── Japanese typography refinements ── */
+html[lang="ja"] body {
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", "Noto Sans JP", sans-serif;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+html[lang="ja"] h1 {
+  font: 600 clamp(38px, 5.2vw, 72px)/1.12 "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
+  letter-spacing: .01em;
+  margin: 18px 0 24px;
+  word-break: keep-all;
+}
+html[lang="ja"] h2 {
+  font: 600 clamp(27px, 3.4vw, 44px)/1.24 "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
+  word-break: keep-all;
+}
+html[lang="ja"] .features b {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
+}
+html[lang="ja"] .lede {
+  font-size: 15.5px;
+  line-height: 1.92;
+}
+html[lang="ja"] .hero-actions .button {
+  padding: 0 18px;
+  font-size: 13.5px;
+}
+@media (max-width: 480px) {
+  html[lang="ja"] h1 { font-size: 34px; line-height: 1.16; }
 }
 
 @media (prefers-reduced-motion: reduce) {

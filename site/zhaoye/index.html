@@ -29,7 +29,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261217-3">
+  <link rel="stylesheet" href="styles.css?v=20261217-4">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -94,15 +94,29 @@
         <a href="#changes" data-i18n="nav_changes">历史更新</a>
         <a href="#about" data-i18n="nav_about">关于</a>
       </nav>
-      <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Switch to English">
-        <svg class="lang-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9.5"/>
-          <path d="M2.8 12h18.4"/>
-          <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19"/>
-        </svg>
-        <span class="lang-label">Language</span>
-        <b id="lang-code">EN</b>
-      </button>
+      <div class="lang-switcher">
+        <button id="lang-toggle" class="lang-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="lang-menu" aria-label="Switch language">
+          <svg class="lang-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5"/>
+            <path d="M2.8 12h18.4"/>
+            <path d="M12 2.5a14.5 14.5 0 0 1 0 19 14.5 14.5 0 0 1 0-19"/>
+          </svg>
+          <span class="lang-label">Language</span>
+          <b id="lang-code">中文</b>
+          <span class="lang-caret" aria-hidden="true">▾</span>
+        </button>
+        <div id="lang-menu" class="lang-menu" role="menu" aria-label="Language" hidden>
+          <button type="button" role="menuitemradio" data-lang-option="zh" aria-checked="true">
+            <span>简体中文</span><span class="lang-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" role="menuitemradio" data-lang-option="en" aria-checked="false">
+            <span>English</span><span class="lang-check" aria-hidden="true">✓</span>
+          </button>
+          <button type="button" role="menuitemradio" data-lang-option="ja" aria-checked="false">
+            <span>日本語</span><span class="lang-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -420,6 +434,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261217-3"></script>
+  <script src="app.js?v=20261217-4"></script>
 </body>
 </html>
