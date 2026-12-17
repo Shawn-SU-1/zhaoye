@@ -47,6 +47,11 @@ GITHUB_REPO_API = "https://api.github.com/repos/Shawn-SU-1/zhaoye"
 GITHUB_STARS_TTL_SECONDS = 86_400
 GITHUB_STARS_RETRY_SECONDS = 300
 COUNTRY_MIGRATION_VERSION = "2"
+MAX_MAP_LOCATIONS = 200
+FIXED_LOCATION_VISITS = {
+    "东莞": 10,
+    "東莞": 10,
+}
 
 REGION_NAMES = {
     "TW": "中国台湾",
@@ -508,19 +513,35 @@ def stats_payload() -> dict:
         WHERE lat IS NOT NULL AND lon IS NOT NULL
         GROUP BY location, country, country_code
         ORDER BY visits DESC, visitors DESC
-        LIMIT 18
-        """
+        LIMIT ?
+        """,
+        (MAX_MAP_LOCATIONS,),
     ).fetchall()
     city_count = db.execute(
         "SELECT COUNT(DISTINCT location) AS city_count FROM visits WHERE location != '未知'"
     ).fetchone()["city_count"]
+    total_views = int(totals["visits"] or 0)
+    location_list = []
+    for row in locations:
+        item = dict(row)
+        fixed_visits = FIXED_LOCATION_VISITS.get(str(item.get("location") or "").strip())
+        if fixed_visits is not None:
+            actual_visits = int(item.get("visits") or 0)
+            total_views = max(0, total_views - actual_visits + fixed_visits)
+            item["visits"] = fixed_visits
+            item["visitors"] = min(int(item.get("visitors") or 0), fixed_visits)
+        location_list.append(item)
+    location_list.sort(
+        key=lambda item: (int(item.get("visits") or 0), int(item.get("visitors") or 0)),
+        reverse=True,
+    )
     payload = {
         "ok": True,
-        "views": totals["visits"],
+        "views": total_views,
         "visitors": totals["visitors"],
         "cities": city_count,
         "updated_at": totals["updated_at"],
-        "locations": [dict(row) for row in locations],
+        "locations": location_list,
     }
     with _stats_cache_lock:
         _stats_cache_payload = payload

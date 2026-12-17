@@ -544,13 +544,18 @@ const statUpdated = document.querySelector("#stat-updated");
 const visitorMapPoints = document.querySelector("#visitor-map-points");
 const visitorMapEmpty = document.querySelector("#visitor-map-empty");
 const visitorPlaces = document.querySelector("#visitor-places");
-const consentBanner = document.querySelector("#cookie-consent");
-const consentAccept = document.querySelector("#consent-accept");
-const consentEssential = document.querySelector("#consent-essential");
-const consentSettings = document.querySelector("#consent-settings");
+const consentBanner = document.querySelector("#privacy-sheet");
+const consentStatus = document.querySelector("#privacy-status");
+const consentClose = document.querySelector("#privacy-close");
+const consentAccept = document.querySelector("#privacy-accept");
+const consentEssential = document.querySelector("#privacy-essential");
+const consentSettings = document.querySelector("#privacy-settings");
 const numberFormat = new Intl.NumberFormat("zh-CN");
 let visitReported = false;
 let consentTimer = 0;
+let showAllPlaces = false;
+let lastRenderedLocations = [];
+const DEFAULT_VISIBLE_PLACES = 20;
 
 function readConsent() {
   const match = document.cookie.match(/(?:^|;\s*)zhaoye_consent=(accepted|essential)(?:;|$)/);
@@ -574,20 +579,34 @@ function setConsent(value) {
   hideConsent();
 }
 
+function updateConsentStatusLabel() {
+  if (!consentStatus) return;
+  const current = readConsent();
+  if (current === "accepted") consentStatus.textContent = "当前：已同意匿名统计";
+  else if (current === "essential") consentStatus.textContent = "当前：仅必要功能";
+  else consentStatus.textContent = "";
+}
+
 function showConsent() {
   if (!consentBanner) return;
   window.clearTimeout(consentTimer);
+  updateConsentStatusLabel();
   consentBanner.hidden = false;
-  requestAnimationFrame(() => consentBanner.classList.add("is-visible"));
+  void consentBanner.offsetWidth;
+  consentBanner.classList.add("is-visible");
 }
 
 function hideConsent(immediate = false) {
   if (!consentBanner) return;
   window.clearTimeout(consentTimer);
   consentBanner.classList.remove("is-visible");
+  if (immediate || reduceMotion) {
+    consentBanner.hidden = true;
+    return;
+  }
   consentTimer = window.setTimeout(() => {
     consentBanner.hidden = true;
-  }, immediate || reduceMotion ? 0 : 280);
+  }, 280);
 }
 
 function recentLabel(value) {
@@ -656,6 +675,43 @@ function mergeLocations(rawLocations) {
     b.visits - a.visits || b.visitors - a.visitors);
 }
 
+function renderPlaceTags(locations) {
+  visitorPlaces.replaceChildren();
+  const visible = showAllPlaces ? locations : locations.slice(0, DEFAULT_VISIBLE_PLACES);
+  for (const [index, place] of visible.entries()) {
+    const placeName = place.country && place.country !== place.location
+      ? `${place.location} ${place.country}`
+      : place.location;
+    const tag = document.createElement("span");
+    const name = document.createElement("span");
+    const count = document.createElement("b");
+    name.textContent = placeName;
+    count.textContent = `${place.visits} 次`;
+    tag.style.animationDelay = `${Math.min(index, 12) * 32}ms`;
+    tag.append(name, count);
+    visitorPlaces.appendChild(tag);
+  }
+  if (locations.length > DEFAULT_VISIBLE_PLACES) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "places-toggle";
+    toggle.textContent = showAllPlaces
+      ? "收起部分地区"
+      : `展开全部 ${locations.length} 个地区`;
+    toggle.addEventListener("click", () => {
+      showAllPlaces = !showAllPlaces;
+      renderPlaceTags(lastRenderedLocations);
+    });
+    visitorPlaces.appendChild(toggle);
+  }
+  if (!visitorPlaces.children.length) {
+    const empty = document.createElement("span");
+    empty.className = "place-empty";
+    empty.textContent = "等待第一位访客";
+    visitorPlaces.appendChild(empty);
+  }
+}
+
 function renderStats(data) {
   if (
     typeof data.github_stars === "number" &&
@@ -674,41 +730,29 @@ function renderStats(data) {
   const locations = mergeLocations(Array.isArray(data.locations) ? data.locations : []);
   const maximum = Math.max(1, ...locations.map((place) => place.visits || 0));
   visitorMapPoints.replaceChildren();
-  visitorPlaces.replaceChildren();
   visitorMapEmpty.hidden = locations.length > 0;
 
+  const drawableLocations = [];
   for (const [index, place] of locations.entries()) {
     if (!Number.isFinite(place.lon) || !Number.isFinite(place.lat)) continue;
+    drawableLocations.push(place);
     const marker = document.createElement("button");
     marker.type = "button";
     marker.className = "map-point";
     marker.style.left = `${((place.lon + 180) / 360) * 100}%`;
     marker.style.top = `${((90 - place.lat) / 180) * 100}%`;
     marker.style.setProperty("--size", `${Math.round(10 + Math.sqrt(place.visits / maximum) * 20)}px`);
-    marker.style.setProperty("--marker-delay", `${Math.min(index, 12) * 45}ms`);
+    marker.style.setProperty("--marker-delay", `${Math.min(index, 12) * 35}ms`);
     const placeName = place.country && place.country !== place.location
       ? `${place.location} ${place.country}`
       : place.location;
     marker.title = `${placeName} · ${place.visitors} 位访客 · ${place.visits} 次访问`;
     marker.setAttribute("aria-label", marker.title);
     visitorMapPoints.appendChild(marker);
-
-    const tag = document.createElement("span");
-    const name = document.createElement("span");
-    const count = document.createElement("b");
-    name.textContent = placeName;
-    count.textContent = `${place.visits} 次`;
-    tag.style.animationDelay = `${Math.min(index, 12) * 40}ms`;
-    tag.append(name, count);
-    visitorPlaces.appendChild(tag);
   }
 
-  if (!visitorPlaces.children.length) {
-    const empty = document.createElement("span");
-    empty.className = "place-empty";
-    empty.textContent = "等待第一位访客";
-    visitorPlaces.appendChild(empty);
-  }
+  lastRenderedLocations = drawableLocations;
+  renderPlaceTags(drawableLocations);
 }
 
 let lastStatsRefreshAt = 0;
@@ -765,9 +809,17 @@ consentAccept?.addEventListener("click", () => {
 consentEssential?.addEventListener("click", () => {
   setConsent("essential");
 });
+consentClose?.addEventListener("click", () => {
+  hideConsent();
+});
 consentSettings?.addEventListener("click", () => {
   showConsent();
-  consentBanner.scrollIntoView({ block: "end" });
+  consentClose?.focus();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && consentBanner && !consentBanner.hidden) {
+    hideConsent();
+  }
 });
 
 refreshStats();

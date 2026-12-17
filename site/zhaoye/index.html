@@ -29,7 +29,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <link rel="stylesheet" href="styles.css?v=20261211-1">
+  <link rel="stylesheet" href="styles.css?v=20261217-2">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -379,18 +379,22 @@
   <footer class="shell">
     <span>照夜 ZHAOYE · 夢島千尋 / Shawn</span>
     <span>GPL-3.0-or-later</span>
-    <button id="consent-settings" type="button">Cookie 设置</button>
+    <button id="privacy-settings" type="button">Cookie 设置</button>
   </footer>
 
-  <aside id="cookie-consent" class="cookie-consent" aria-live="polite" hidden>
+  <aside id="privacy-sheet" class="privacy-sheet" role="dialog" aria-modal="false" aria-label="Cookie 与访问统计设置" aria-live="polite" hidden>
     <div>
-      <p class="eyebrow">PRIVACY</p>
+      <div class="privacy-head">
+        <p class="eyebrow">PRIVACY</p>
+        <span id="privacy-status" class="privacy-status"></span>
+        <button id="privacy-close" class="privacy-close" type="button" aria-label="关闭弹窗">×</button>
+      </div>
       <h3>Cookie 与访问统计</h3>
       <p>同意后会记录一次匿名访问，并通过服务器向 IP 定位服务查询大致城市，用于访客统计与地图。原始 IP 不写入统计数据库，不用于广告。</p>
     </div>
-    <div class="cookie-actions">
-      <button id="consent-essential" type="button" class="button quiet">仅必要</button>
-      <button id="consent-accept" type="button" class="button primary">同意统计</button>
+    <div class="privacy-actions">
+      <button id="privacy-essential" type="button" class="button quiet">仅必要</button>
+      <button id="privacy-accept" type="button" class="button primary">同意统计</button>
     </div>
   </aside>
 
@@ -405,6 +409,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261217-1"></script>
+  <script src="app.js?v=20261217-2"></script>
 </body>
 </html>

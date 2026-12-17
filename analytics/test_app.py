@@ -321,6 +321,54 @@ class AnalyticsAppTest(unittest.TestCase):
             _t.sleep(0.05)
             self.assertEqual(len(calls), 1)
 
+    def test_stats_returns_overseas_beyond_18_and_fixes_dongguan_to_10(self) -> None:
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            # 25 visits in Dongguan (must be fixed to 10 in stats)
+            for i in range(25):
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, '东莞', '中国', 'CN', 23.02, 113.75, '2026-12-17', '2026-12-17 00:00:00')",
+                    (f"dg-{i % 15}",),
+                )
+            # 20 domestic cities with 2 visits each
+            for idx in range(20):
+                for j in range(2):
+                    db.execute(
+                        "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                        "VALUES (?, ?, '中国', 'CN', ?, ?, '2026-12-17', '2026-12-17 00:00:00')",
+                        (f"cn-{idx}-{j}", f"城市{idx}", 30.0 + idx * 0.1, 110.0 + idx * 0.1),
+                    )
+            # 3 overseas cities with 1 visit each (previously cut off by LIMIT 18)
+            for code, country, city, lat, lon in [
+                ("US", "美国", "洛杉矶", 34.05, -118.24),
+                ("JP", "日本", "東京都", 35.69, 139.69),
+                ("KR", "韩国", "釜山", 35.10, 129.03),
+            ]:
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, '2026-12-17', '2026-12-17 00:00:00')",
+                    (f"overseas-{code}", city, country, code, lat, lon),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        self.mod.invalidate_stats_cache()
+        with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            resp = self.client.get("/api/zhaoye/stats")
+        body = resp.get_json()
+        self.assertTrue(body["ok"])
+        # Total views: 10 (fixed Dongguan) + 40 (20*2 domestic) + 3 (overseas) = 53
+        self.assertEqual(body["views"], 53)
+        by_city = {item["location"]: item for item in body["locations"]}
+        self.assertEqual(by_city["东莞"]["visits"], 10)
+        self.assertEqual(by_city["东莞"]["visitors"], 10)
+        self.assertIn("洛杉矶", by_city)
+        self.assertIn("東京都", by_city)
+        self.assertIn("釜山", by_city)
+        self.assertEqual(len(body["locations"]), 24)
+
 
 if __name__ == "__main__":
     unittest.main()
