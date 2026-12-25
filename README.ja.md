@@ -7,7 +7,7 @@
 
 [简体中文](README.md) · **日本語** · [English](README.en.md)
 
-> **照夜 0.2.6.1 をダウンロード**
+> **照夜 0.2.6.5 をダウンロード**
 >
 > [GitHub Release](https://github.com/Shawn-SU-1/zhaoye/releases/latest) ·
 > [公式サイト](https://zhaoye.8889.hair/) ·
@@ -15,7 +15,7 @@
 > [Baidu Netdisk（抽出コード h1ec）](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
 >
 > Android 8.0 以上、Vulkan 1.1 対応の arm64 実機が必要です。GitHub Release が
-> 正式な `0.2.6.1` パッケージです。中国本土では Lanzou Cloud も利用できます。
+> 正式な `0.2.6.5` パッケージです。中国本土では Lanzou Cloud も利用できます。
 > アプリは起動時に更新を確認し、失敗しても編集を妨げません。
 
 同じ C++20 スペクトル現像エンジンを Vulkan compute でスマートフォン上に
@@ -123,7 +123,7 @@ NDK と LibRaw を探します。NDK と LibRaw はリポジトリに含みま�
 ## インストール
 
 [Releases](https://github.com/Shawn-SU-1/zhaoye/releases/latest) から
-`Zhaoye-0.2.6.1-arm64-v8a.apk` を取得するか、
+`Zhaoye-0.2.6.5-arm64-v8a.apk` を取得するか、
 [Lanzou Cloud](https://wwbjy.lanzouv.com/b0hebl34b)（パスワード `23nt`）を利用してください。
 [Baidu Netdisk](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)（抽出コード
 `h1ec`）も利用できます。
@@ -133,8 +133,8 @@ NDK と LibRaw を探します。NDK と LibRaw はリポジトリに含みま�
 `c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65`
 
 ```bash
-sha256sum Zhaoye-0.2.6.1-arm64-v8a.apk
-# f3322609fec8383190501bb2b1e933b909bc4241cb20413d5c619461bce63b7c
+sha256sum Zhaoye-0.2.6.5-arm64-v8a.apk
+# 91e6bd17f52c9e4483b4a64303f1339956515d9a7f0b09e410fb1e32baf3c609
 ```
 
 以前の debug ビルドが入っている場合は、署名が異なるためアンインストールしてから
@@ -151,10 +151,11 @@ Xiaomi MIX FOLD（`cetus` / Snapdragon 888 / Adreno 660 / Android 11、v0.2.6 Vu
 - 42 MP Sony ARW 6400 px + エッジ出力: **24.3 秒**（`6400×4240`）
 - 42 MP 縦 ARW 元画像サイズ + エッジ出力: **33.6 秒**（`5822×8784`、51.1 MP）
 
-Xiaomi 15 Ultra（`xuanyuan` / Snapdragon 8 Elite / Adreno 830 / Android 17、v0.2.6.1）：
+Xiaomi 15 Ultra（`xuanyuan` / Snapdragon 8 Elite / Adreno 830 / Android 17、v0.2.6.1–v0.2.6.5）：
 
 - 800 px フル現像（ウォーム）: **24.9 ms**（キャッシュ再プリント **7.2 ms** / 35mm エッジ **39.9 ms**）
 - 1600 px 仕上げ（ウォーム）: **107.7 ms**（キャッシュ再プリント **26.6 ms** / 35mm エッジ **173.8 ms**）
+- 42 MP Sony ARW 6400 px + エッジ タイル出力（v0.2.6.5）: **14.8 秒**（`6400×5914`、6.5 MB）／元画像サイズ + エッジ: **16.2 秒**（`8333×7695`、64.1 MP）
 
 性能は GPU ドライバーに大きく依存します。アプリ設定のベンチマークで実機の値を
 確認してください。

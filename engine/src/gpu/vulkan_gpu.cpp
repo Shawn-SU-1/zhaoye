@@ -137,6 +137,7 @@ constexpr KernelSpec kKernels[] = {
     {"spk_glare_add", 5, kWorkgroup},
     {"spk_reduce_max", 3, kWorkgroup},
     {"spk_boost", 4, kWorkgroup},
+    {"spk_highlight_headroom", 4, kWorkgroup},
     {"spk_bw_correct", 4, kWorkgroup},
     {"spk_edr", 5, kWorkgroup},
     {"spk_cctf_decode", 3, kWorkgroup},
@@ -464,10 +465,10 @@ public:
             BufferRef out = alloc(n * 12, error);
             const uint32_t meta[2] = {uint32_t(n), 4u};
             if (in && out) {
-                storage_range_limit_ = VkDeviceSize(n) * 16;   // this one dispatch only
+                storage_range_limit_.store(VkDeviceSize(n) * 16, std::memory_order_relaxed);   // this one dispatch only
                 const bool ran = dispatch("spk_take_rgb", {Arg::buf(in), Arg::inline_bytes(meta, 2), Arg::buf(out)},
                                           n, error);
-                storage_range_limit_ = advertised;
+                storage_range_limit_.store(advertised, std::memory_order_relaxed);
                 std::vector<float> got(n * 3);
                 if (ran && read(out.get(), 0, got.data(), n * 12, error)) {
                     ok = true;
@@ -479,7 +480,7 @@ public:
         }
         trim_pool(0);
         if (!ok) return;
-        storage_range_limit_ = 0xFFFFFFFCull;
+        storage_range_limit_.store(0xFFFFFFFCull, std::memory_order_relaxed);
         detail += "; storage buffers past the advertised " + std::to_string(advertised >> 20) +
                   " MiB maxStorageBufferRange verified by probe on this CPU device";
     }
@@ -575,8 +576,9 @@ public:
                 delete b;
             }
         } else if (in_flight) {
+            // Normal deferred reuse: refs == 0 here; pending_held counts only
+            // violations where a handle still exists while queued for reuse.
             b->pending = true;
-            ++audit_.pending_held;
         }
     }
 
@@ -654,10 +656,17 @@ public:
                   size_t n_threads, std::string& error) override {
         if (n_threads == 0) return true;
         // The specialization the double-float kernels are built with depends
-        // on whether this device fuses fma; learn it before the first one.
-        if (fused_fma_ < 0 && kernel && std::strcmp(kernel, "spk_math_probe") != 0) {
-            std::string detail;
-            if (!check_math_mode(detail)) fused_fma_ = 1;
+        // on whether this device fuses fma; learn it once before the first one.
+        if (fused_fma_.load(std::memory_order_acquire) < 0 && kernel &&
+            std::strcmp(kernel, "spk_math_probe") != 0) {
+            std::call_once(fused_fma_once_, [this]() {
+                if (fused_fma_.load(std::memory_order_relaxed) < 0) {
+                    std::string detail;
+                    if (!check_math_mode(detail)) {
+                        fused_fma_.store(1, std::memory_order_release);
+                    }
+                }
+            });
         }
         const KernelSpec* spec = find_kernel(kernel);
         if (!spec) { error = std::string("Vulkan kernel not ported: ") + (kernel ? kernel : "(null)"); return false; }
@@ -687,22 +696,29 @@ public:
                 kernel, n_threads, groups, groups_x, groups_y, largest_arg);
         }
 
-        // Only oversized inline blobs (> half the inline arena) need standalone uploads.
+        const VkDeviceSize range_limit = storage_range_limit_.load(std::memory_order_relaxed);
+        const VkDeviceSize ssbo_align_pre = std::max<VkDeviceSize>(
+            properties_.limits.minStorageBufferOffsetAlignment, 16);
+        size_t planned_inline = 0;
         std::vector<BufferRef> large_inline_buffers;
         std::vector<Buffer*> resolved_buffers(args.size(), nullptr);
         for (size_t i = 0; i < args.size(); ++i) {
             Buffer* b = args[i].buffer;
             if (!b && args[i].bytes && args[i].size) {
-                if (args[i].size > kInlineArenaBytes / 2) {
+                const size_t next_inline = align_up(planned_inline, size_t(ssbo_align_pre)) +
+                                           align_up(args[i].size, 4);
+                if (args[i].size > kInlineArenaBytes / 2 || next_inline > kInlineArenaBytes / 2) {
                     large_inline_buffers.push_back(upload(args[i].bytes, args[i].size, error));
                     if (!large_inline_buffers.back()) return false;
                     b = large_inline_buffers.back().get();
+                } else {
+                    planned_inline = next_inline;
                 }
             } else if (!b) {
                 error = std::string(kernel) + ": empty argument " + std::to_string(i);
                 return false;
             }
-            if (b && b->bytes > storage_range_limit_) {
+            if (b && b->bytes > range_limit) {
                 error = std::string(kernel) + ": buffer exceeds maxStorageBufferRange";
                 return false;
             }
@@ -729,6 +745,7 @@ public:
             if (!flush_locked(error)) return false;
         }
         if (needed_inline > 0 && !ensure_inline_arena_locked(error)) return false;
+        if (!ensure_batch_open_locked(error)) return false;
 
         VkDescriptorBufferInfo infos[16];
         for (size_t i = 0; i < args.size(); ++i) {
@@ -980,18 +997,27 @@ private:
                 vkEndCommandBuffer(batch_cmd_);
                 batch_open_ = false;
                 batch_has_work_ = false;
+                inline_arena_used_ = 0;
+                if (desc_pool_) {
+                    vkResetDescriptorPool(device_, desc_pool_, 0);
+                    batch_desc_sets_ = 0;
+                    batch_desc_bindings_ = 0;
+                }
                 return false;
             }
         }
         if (batch_has_work_) {
-            VkMemoryBarrier host_vis{};
-            host_vis.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-            host_vis.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-            host_vis.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            VkMemoryBarrier end_vis{};
+            end_vis.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            end_vis.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            end_vis.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                                    VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                                    VK_ACCESS_HOST_READ_BIT;
             vkCmdPipelineBarrier(batch_cmd_,
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_HOST_BIT,
-                                 0, 1, &host_vis, 0, nullptr, 0, nullptr);
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                     VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, 1, &end_vis, 0, nullptr, 0, nullptr);
         }
         VkResult result = vkEndCommandBuffer(batch_cmd_);
         if (result == VK_SUCCESS) {
@@ -1189,10 +1215,10 @@ private:
             if (batch_open_ && align_up(inline_arena_used_, 16) + bytes > kInlineArenaBytes) {
                 if (!flush_locked(error)) return {};
             }
+            if (!ensure_batch_open_locked(error)) return {};
             const size_t offset = align_up(inline_arena_used_, 16);
             copy_source_bytes(static_cast<uint8_t*>(inline_arena_.mapped) + offset, raw, narrow, 0, bytes);
             inline_arena_used_ = offset + bytes;
-            if (!ensure_batch_open_locked(error)) return {};
             if (batch_has_work_) transfer_barrier(batch_cmd_);
             VkBufferCopy range{VkDeviceSize(offset), 0, VkDeviceSize(bytes)};
             vkCmdCopyBuffer(batch_cmd_, inline_arena_.handle, out.get()->handle, 1, &range);
@@ -1226,6 +1252,21 @@ private:
                                          VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1, &host, 0, nullptr);
                     VkBufferCopy range{0, VkDeviceSize(done), VkDeviceSize(chunk)};
                     vkCmdCopyBuffer(command, upload_staging_.handle, out.get()->handle, 1, &range);
+                    VkBufferMemoryBarrier vis{};
+                    vis.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                    vis.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                    vis.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                                        VK_ACCESS_HOST_READ_BIT;
+                    vis.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    vis.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                    vis.buffer = out.get()->handle;
+                    vis.offset = VkDeviceSize(done);
+                    vis.size = VkDeviceSize(chunk);
+                    vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                             VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                             VK_PIPELINE_STAGE_HOST_BIT,
+                                         0, 0, nullptr, 1, &vis, 0, nullptr);
                 }, "Vulkan upload", error)) return {};
             done += chunk;
         }
@@ -1233,66 +1274,18 @@ private:
         return out;
     }
 
-    // One allocation, one memcpy: the host writes the very bytes the kernel
-    // reads, with no staging buffer and no vkCmdCopyBuffer.
+    // One allocation, one memcpy: reuse pooled direct-mapped buffers when
+    // available so large UMA uploads do not accumulate unpooled memory.
     BufferRef upload_direct(const void* raw, const double* narrow, size_t bytes,
                             bool persistent, std::string& error) {
-        auto owned = std::make_unique<Buffer>();
-        Buffer& b = *owned;
-        b.bytes = bytes;
-        b.persistent = persistent;
-        VkBufferCreateInfo create{};
-        create.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        create.size = VkDeviceSize(bytes);
-        create.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                       VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VkResult result = vkCreateBuffer(device_, &create, nullptr, &b.handle);
-        if (result != VK_SUCCESS) { error = vk_error("vkCreateBuffer", result); return {}; }
-        VkMemoryRequirements requirements{};
-        vkGetBufferMemoryRequirements(device_, b.handle, &requirements);
-        if (!(requirements.memoryTypeBits & (1u << direct_memory_type_))) {
-            vkDestroyBuffer(device_, b.handle, nullptr);
-            error = "upload_direct: memory type refuses this buffer";
+        BufferRef buf = allocate(bytes, persistent, /*want_direct=*/true, error);
+        if (!buf || !buf.get()->mapped) {
+            if (error.empty()) error = "upload_direct: direct buffer unavailable";
             return {};
         }
-        VkMemoryAllocateInfo allocate_info{};
-        allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-        allocate_info.allocationSize = requirements.size;
-        allocate_info.memoryTypeIndex = direct_memory_type_;
-        result = vkAllocateMemory(device_, &allocate_info, nullptr, &b.memory);
-        if (result != VK_SUCCESS) {
-            vkDestroyBuffer(device_, b.handle, nullptr);
-            error = vk_error("vkAllocateMemory", result);
-            return {};
-        }
-        b.allocation_bytes = requirements.size;
-        b.memory_type = direct_memory_type_;
-        b.memory_flags = memory_properties_.memoryTypes[direct_memory_type_].propertyFlags;
-        result = vkBindBufferMemory(device_, b.handle, b.memory, 0);
-        if (result == VK_SUCCESS) result = vkMapMemory(device_, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped);
-        if (result != VK_SUCCESS || !b.mapped) {
-            if (b.mapped) vkUnmapMemory(device_, b.memory);
-            vkFreeMemory(device_, b.memory, nullptr);
-            vkDestroyBuffer(device_, b.handle, nullptr);
-            error = vk_error("vkBindBufferMemory/vkMapMemory", result);
-            return {};
-        }
-        copy_source_bytes(b.mapped, raw, narrow, 0, bytes);
-        if (!mapped_range(b, bytes, true, error)) {
-            vkUnmapMemory(device_, b.memory);
-            vkFreeMemory(device_, b.memory, nullptr);
-            vkDestroyBuffer(device_, b.handle, nullptr);
-            return {};
-        }
-        {
-            std::lock_guard<std::mutex> lock(buffers_mutex_);
-            buffers_.push_back(owned.get());
-            if (persistent) ++audit_.persistent_allocations;
-            else ++audit_.allocations;
-            update_high_water();
-        }
-        return BufferRef(this, owned.release());
+        copy_source_bytes(buf.get()->mapped, raw, narrow, 0, bytes);
+        if (!mapped_range(*buf.get(), bytes, true, error)) return {};
+        return buf;
     }
 
     BufferRef allocate(size_t bytes, bool persistent, bool want_direct, std::string& error) {
@@ -1300,10 +1293,18 @@ private:
             error = "invalid Vulkan buffer size";
             return {};
         }
-        // Cap reuse ratio so a 12-byte constant never hijacks a 504 MiB full-frame plane.
-        const size_t max_reuse = std::max<size_t>(
+        // Cap reuse ratio so a 12-byte constant never hijacks a 504 MiB full-frame plane,
+        // and never hand an oversized buffer (> range limit or > 192 MiB Adreno safety cap)
+        // to a request that fits safely below those limits.
+        const size_t range_limit = size_t(storage_range_limit_.load(std::memory_order_relaxed));
+        const size_t safe_cap = range_limit > 0
+            ? std::min<size_t>(192u << 20, range_limit)
+            : (192u << 20);
+        size_t max_reuse = std::max<size_t>(
             bytes <= (std::numeric_limits<size_t>::max() / 2) ? bytes * 2 : bytes,
             size_t(65536u));
+        if (bytes <= safe_cap) max_reuse = std::min(max_reuse, safe_cap);
+        else if (range_limit > 0 && bytes <= range_limit) max_reuse = std::min(max_reuse, range_limit);
 
         auto try_reuse_locked = [&]() -> Buffer* {
             Buffer* best = nullptr;
@@ -1608,7 +1609,7 @@ private:
             stage.pName = "main";
             // constant_id 0: SPK_FUSED_FMA. Kernels that do not declare it
             // ignore the entry (Vulkan spec, VkSpecializationMapEntry).
-            const VkBool32 fused = fused_fma_ != 0;
+            const VkBool32 fused = fused_fma_.load(std::memory_order_acquire) != 0;
             const VkSpecializationMapEntry entry{0, 0, sizeof(VkBool32)};
             VkSpecializationInfo special{1, &entry, sizeof fused, &fused};
             stage.pSpecializationInfo = &special;
@@ -1636,9 +1637,10 @@ private:
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties properties_{};
     // maxStorageBufferRange, unless probe_cpu_storage_range measured more.
-    VkDeviceSize storage_range_limit_ = 0;
+    std::atomic<VkDeviceSize> storage_range_limit_{0};
     // -1 not yet probed, 1 fused fma, 0 unfused (accepted on a CPU device only).
-    int fused_fma_ = -1;
+    std::atomic<int> fused_fma_{-1};
+    std::once_flag fused_fma_once_;
     VkPhysicalDeviceMemoryProperties memory_properties_{};
     // Index of a host-visible device-local memory type, or UINT32_MAX when the
     // driver has none and every upload must be staged.

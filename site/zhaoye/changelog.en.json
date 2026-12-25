@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.2.6.5",
+    "date": "2026-12-25",
+    "title": "Full-Repo Audit, Engine Hardening & Zero-Copy Large JPEG Import",
+    "summary": "70 fixes across two full-codebase audit rounds: hardened Vulkan compute and tiled high-MP exports, added zero-heap-copy JPEG import, and refined darkroom and trilingual site polish.",
+    "groups": [
+      {
+        "title": "Engine & Tiled High-MP Export",
+        "items": [
+          "Added the missing highlight-headroom compute shader (39 kernels total) and extended GPU-limit-aware DMA row slicing across decode, downscale, and channel extraction.",
+          "Fixed tiled export grain/glare determinism, 90°/270° rotated crop coordinates, and banded bilinear downscale row offsets—cutting 42MP RAW 6400px export time by ~13.7% on Xiaomi 15 Ultra.",
+          "Hardened Vulkan batch memory barriers, buffer pool reuse caps, NaN/Inf guards, and thread-safe progress locks with zero pool audit violations on device."
+        ]
+      },
+      {
+        "title": "Darkroom Stability & Memory",
+        "items": [
+          "Added nativeOpenBitmap (AndroidBitmap_lockPixels) to eliminate full-frame Java heap copies on 38MB+ JPEGs; 12MP DNG exports now automatically decode at full resolution.",
+          "Fixed concurrent engine release races, fast photo-switch session leaks, non-BMP/emoji filename JNI aborts, DatePicker timezone off-by-one, and date-only overlay exports.",
+          "Settings now overlays without unmounting the darkroom or leaking taps underneath, and canvas zoom/pan survives fold/orientation changes."
+        ]
+      },
+      {
+        "title": "Website & Visitor Map",
+        "items": [
+          "Launched live Chinese / English / Japanese switching on the site and user guide, fixing mobile gallery last-frame scroll cutoff and modal stacking.",
+          "Normalized simplified/traditional/English city aliases in the analytics backend and expanded global visitor map rendering."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.2.6.1",
     "date": "2026-12-17",
     "title": "Fix Snapdragon 8 Elite / Adreno 830 Black Preview",

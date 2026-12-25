@@ -31,7 +31,7 @@ void main() {
     float one_minus_x = 1.0 - x;
     float ty = y / (one_minus_x > 1e-10 ? one_minus_x : 1e-10);
     float tx = one_minus_x * one_minus_x;
-    tc_data.value[2 * i] = clamp(tx, 0.0, 1.0);
-    tc_data.value[2 * i + 1] = clamp(ty, 0.0, 1.0);
+    tc_data.value[2 * i] = isnan(tx) ? 0.0 : clamp(tx, 0.0, 1.0);
+    tc_data.value[2 * i + 1] = isnan(ty) ? 0.0 : clamp(ty, 0.0, 1.0);
     brightness_data.value[i] = isnan(brightness) ? 0.0 : brightness;
 }

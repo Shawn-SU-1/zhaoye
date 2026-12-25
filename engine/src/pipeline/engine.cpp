@@ -519,6 +519,11 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
     const double factors[2] = {double(src.h) / double(oh), double(src.w) / double(ow)};
 
     Image cur = src;
+    const size_t ssbo_limit = gpu->max_storage_buffer_range();
+    const size_t slice_threshold = ssbo_limit > 0
+        ? std::min<size_t>(192u << 20, ssbo_limit)
+        : (192u << 20);
+    const size_t kMaxBandBytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
     for (int axis = 0; axis < 2; ++axis) {
         const double sigma = std::max(0.0, (factors[axis] - 1.0) / 2.0);
         Vec weights;
@@ -535,22 +540,86 @@ bool downscale(gpu::Gpu* gpu, const Image& src, uint32_t max_size, Image& out, s
         next.h = cur.h; next.w = cur.w; next.c = 3;
         next.buf = gpu->alloc(cur.bytes(), error);
         if (!w || !wt || !next.buf) return false;
-        // accumulate = 1 with acc = the input and weight 1 makes the pass
-        // `acc + 1 * conv`, which is not what is wanted -- so the prefilter
-        // uses accumulate = 0 and runs one axis at a time.
-        const uint32_t meta[6] = {cur.h, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
-        if (!gpu->dispatch("spk_sep_fir_acc",
-                           {gpu::Arg::buf(cur.buf), gpu::Arg::buf(w), gpu::Arg::buf(cur.buf),
-                            gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(next.buf)},
-                           cur.pixels(), error)) return false;
+        const size_t row_bytes = size_t(cur.w) * 3u * sizeof(float);
+        if (cur.bytes() > slice_threshold && cur.h > 4 && row_bytes > 0) {
+            const uint32_t halo = axis == 0 ? uint32_t(radius) : 0u;
+            const uint32_t max_rows = std::max<uint32_t>(1u, uint32_t(kMaxBandBytes / row_bytes));
+            const uint32_t core_rows = max_rows > 2u * halo ? (max_rows - 2u * halo) : 1u;
+            for (uint32_t y0 = 0; y0 < cur.h; y0 += core_rows) {
+                const uint32_t y1 = std::min(cur.h, y0 + core_rows);
+                const uint32_t ry0 = y0 > halo ? y0 - halo : 0u;
+                const uint32_t ry1 = std::min(cur.h, y1 + halo);
+                const uint32_t rh = ry1 - ry0;
+                Image band_in, band_out;
+                band_in.h = rh; band_in.w = cur.w; band_in.c = 3;
+                band_out.h = rh; band_out.w = cur.w; band_out.c = 3;
+                band_in.buf = gpu->alloc(band_in.bytes(), error);
+                band_out.buf = gpu->alloc(band_out.bytes(), error);
+                if (!band_in.buf || !band_out.buf) return false;
+                if (!gpu->copy(band_in.buf.get(), 0, cur.buf.get(),
+                               size_t(ry0) * row_bytes, band_in.bytes(), error)) return false;
+                const uint32_t meta[6] = {rh, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
+                if (!gpu->dispatch("spk_sep_fir_acc",
+                                   {gpu::Arg::buf(band_in.buf), gpu::Arg::buf(w), gpu::Arg::buf(band_in.buf),
+                                    gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(band_out.buf)},
+                                   band_in.pixels(), error)) return false;
+                if (!gpu->copy(next.buf.get(), size_t(y0) * row_bytes, band_out.buf.get(),
+                               size_t(y0 - ry0) * row_bytes, size_t(y1 - y0) * row_bytes, error)) return false;
+                if (!gpu->flush(error)) return false;
+            }
+        } else {
+            // accumulate = 1 with acc = the input and weight 1 makes the pass
+            // `acc + 1 * conv`, which is not what is wanted -- so the prefilter
+            // uses accumulate = 0 and runs one axis at a time.
+            const uint32_t meta[6] = {cur.h, cur.w, uint32_t(radius), uint32_t(axis), 0u, 1u};
+            if (!gpu->dispatch("spk_sep_fir_acc",
+                               {gpu::Arg::buf(cur.buf), gpu::Arg::buf(w), gpu::Arg::buf(cur.buf),
+                                gpu::Arg::buf(wt), gpu::Arg::inline_bytes(meta, 6), gpu::Arg::buf(next.buf)},
+                               cur.pixels(), error)) return false;
+        }
         cur = next;
     }
     out.h = oh; out.w = ow; out.c = 3;
     out.buf = gpu->alloc(out.bytes(), error);
     if (!out.buf) return false;
-    const uint32_t meta[4] = {cur.h, cur.w, oh, ow};
+    if ((cur.bytes() > slice_threshold || out.bytes() > slice_threshold) && oh > 4 && cur.h > 4) {
+        const size_t src_row_bytes = size_t(cur.w) * 3u * sizeof(float);
+        const size_t dst_row_bytes = size_t(ow) * 3u * sizeof(float);
+        const uint32_t max_src_rows = std::max<uint32_t>(1u, uint32_t(kMaxBandBytes / src_row_bytes));
+        const uint32_t max_dst_by_src = max_src_rows > 8u
+            ? std::max<uint32_t>(1u, uint32_t(std::floor(double(max_src_rows - 8u) / factors[0])))
+            : 1u;
+        const uint32_t max_dst_by_dst = std::max<uint32_t>(1u, uint32_t(kMaxBandBytes / dst_row_bytes));
+        const uint32_t dst_band = std::max<uint32_t>(1u, std::min(max_dst_by_src, max_dst_by_dst));
+        for (uint32_t oy0 = 0; oy0 < oh; oy0 += dst_band) {
+            const uint32_t oy1 = std::min(oh, oy0 + dst_band);
+            const double sy0_d = (double(oy0) + 0.5) * factors[0] - 0.5;
+            const double sy1_d = (double(oy1 - 1u) + 0.5) * factors[0] - 0.5;
+            const uint32_t ry0 = uint32_t(std::clamp<int64_t>(int64_t(std::floor(sy0_d)) - 2, 0, int64_t(cur.h) - 1));
+            const uint32_t ry1 = uint32_t(std::clamp<int64_t>(int64_t(std::ceil(sy1_d)) + 2, 0, int64_t(cur.h) - 1)) + 1u;
+            const uint32_t rh = ry1 - ry0;
+            Image band_in, band_out;
+            band_in.h = rh; band_in.w = cur.w; band_in.c = 3;
+            band_out.h = oy1 - oy0; band_out.w = ow; band_out.c = 3;
+            band_in.buf = gpu->alloc(band_in.bytes(), error);
+            band_out.buf = gpu->alloc(band_out.bytes(), error);
+            if (!band_in.buf || !band_out.buf) return false;
+            if (!gpu->copy(band_in.buf.get(), 0, cur.buf.get(),
+                           size_t(ry0) * src_row_bytes, band_in.bytes(), error)) return false;
+            const uint32_t meta[8] = {cur.h, cur.w, oh, ow, oy0, ry0, rh, band_out.h};
+            if (!gpu->dispatch("spk_zoom_bilinear_mirror",
+                               {gpu::Arg::buf(band_in.buf), gpu::Arg::inline_bytes(meta, 8),
+                                gpu::Arg::buf(band_out.buf)},
+                               band_out.pixels(), error)) return false;
+            if (!gpu->copy(out.buf.get(), size_t(oy0) * dst_row_bytes, band_out.buf.get(), 0,
+                           band_out.bytes(), error)) return false;
+            if (!gpu->flush(error)) return false;
+        }
+        return true;
+    }
+    const uint32_t meta[8] = {cur.h, cur.w, oh, ow, 0u, 0u, cur.h, oh};
     return gpu->dispatch("spk_zoom_bilinear_mirror",
-                         {gpu::Arg::buf(cur.buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf)},
+                         {gpu::Arg::buf(cur.buf), gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
                          out.pixels(), error);
 }
 
@@ -938,13 +1007,51 @@ spk_session* open_frame(spk_engine* engine, const FrameIn& frame, const char* pa
             // file-backed for the same reason as the branch above: it is
             // `session->source`.
             if (uploaded.buf) rgb.buf = engine->gpu->alloc_file_backed(rgb.bytes(), upload_error);
-            const uint32_t meta[2] = {uint32_t(uploaded.pixels()), uploaded.c};
-            if (!uploaded.buf || !rgb.buf ||
-                !engine->gpu->dispatch("spk_take_rgb",
-                                       {gpu::Arg::buf(uploaded.buf), gpu::Arg::inline_bytes(meta, 2),
-                                        gpu::Arg::buf(rgb.buf)},
-                                       uploaded.pixels(), upload_error) ||
-                !engine->gpu->flush(upload_error)) {
+            if (!uploaded.buf || !rgb.buf) {
+                engine->gpu->end_frame();
+                g_error = upload_error;
+                return nullptr;
+            }
+            const size_t src_row_bytes = size_t(uploaded.w) * size_t(uploaded.c) * sizeof(float);
+            const size_t dst_row_bytes = size_t(rgb.w) * 3u * sizeof(float);
+            const size_t ssbo_limit = engine->gpu->max_storage_buffer_range();
+            const size_t slice_threshold = ssbo_limit > 0
+                ? std::min<size_t>(192u << 20, ssbo_limit)
+                : (192u << 20);
+            const size_t max_band_bytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
+            bool take_ok = true;
+            if ((bytes > slice_threshold || rgb.bytes() > slice_threshold) && uploaded.h > 1 && src_row_bytes > 0) {
+                const uint32_t max_row_bytes = uint32_t(std::max(src_row_bytes, dst_row_bytes));
+                const uint32_t band_rows = std::max<uint32_t>(1u, uint32_t(max_band_bytes / max_row_bytes));
+                for (uint32_t y0 = 0; y0 < uploaded.h; y0 += band_rows) {
+                    const uint32_t rows = std::min(uploaded.h - y0, band_rows);
+                    const uint32_t pixels = rows * uploaded.w;
+                    gpu::BufferRef in_band = engine->gpu->alloc(size_t(rows) * src_row_bytes, upload_error);
+                    gpu::BufferRef out_band = engine->gpu->alloc(size_t(rows) * dst_row_bytes, upload_error);
+                    const uint32_t meta[2] = {pixels, uploaded.c};
+                    if (!in_band || !out_band ||
+                        !engine->gpu->copy(in_band.get(), 0, uploaded.buf.get(),
+                                           size_t(y0) * src_row_bytes, size_t(rows) * src_row_bytes, upload_error) ||
+                        !engine->gpu->dispatch("spk_take_rgb",
+                                               {gpu::Arg::buf(in_band), gpu::Arg::inline_bytes(meta, 2),
+                                                gpu::Arg::buf(out_band)},
+                                               pixels, upload_error) ||
+                        !engine->gpu->copy(rgb.buf.get(), size_t(y0) * dst_row_bytes, out_band.get(), 0,
+                                           size_t(rows) * dst_row_bytes, upload_error) ||
+                        !engine->gpu->flush(upload_error)) {
+                        take_ok = false;
+                        break;
+                    }
+                }
+            } else {
+                const uint32_t meta[2] = {uint32_t(uploaded.pixels()), uploaded.c};
+                take_ok = engine->gpu->dispatch("spk_take_rgb",
+                                                {gpu::Arg::buf(uploaded.buf), gpu::Arg::inline_bytes(meta, 2),
+                                                 gpu::Arg::buf(rgb.buf)},
+                                                uploaded.pixels(), upload_error) &&
+                          engine->gpu->flush(upload_error);
+            }
+            if (!take_ok) {
                 engine->gpu->end_frame();
                 g_error = upload_error;
                 return nullptr;
@@ -1134,7 +1241,14 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
                   std::string& error) {
     spk_session::TierState& state = session->tiers[tier.name];
     if (state.has_negative) {
-        if (progress) progress->auto_exposure_ev = state.applied_ev;
+        if (progress) {
+        if (progress->lock) {
+            std::lock_guard<std::mutex> plk(*progress->lock);
+            progress->auto_exposure_ev = state.applied_ev;
+        } else {
+            progress->auto_exposure_ev = state.applied_ev;
+        }
+    }
         out = state.negative;
         return true;
     }
@@ -1157,7 +1271,14 @@ bool negative_for(spk_session* session, const Tier& tier, Progress* progress, Im
     if (!run_film_for(session, source, negative, progress, error)) return false;
     state.applied_ev = session->pipeline->last_auto_exposure_ev();
     session->pipeline->overscan_frame(state.overscan_frame_w, state.overscan_frame_h);
-    if (progress) progress->auto_exposure_ev = state.applied_ev;
+    if (progress) {
+        if (progress->lock) {
+            std::lock_guard<std::mutex> plk(*progress->lock);
+            progress->auto_exposure_ev = state.applied_ev;
+        } else {
+            progress->auto_exposure_ev = state.applied_ev;
+        }
+    }
     // The negative is what every subsequent slider drag reprints from, so it
     // has to outlive the frame arena. Copying it here is also what makes a
     // reprint grain-consistent for free: the realisation is baked in and is
@@ -1267,7 +1388,10 @@ spk_status render_tier(spk_session* session, const char* tier_name, bool use_rep
     // RFC-020 §3.2, after the frame marker so that an event arriving as this
     // render starts belongs to it. One-shot: the flag describes *this* render,
     // not a state every later one also inherits.
-    session->progress.memory_pressure_critical = gpu->take_critical_pressure();
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        session->progress.memory_pressure_critical = gpu->take_critical_pressure();
+    }
     std::string error;
     const bool had_negative = session->tiers[tier->name].has_negative;
     if (!use_reprint && had_negative) {
@@ -1628,9 +1752,12 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
     // reused and only the print side was replaced.
     out->reprint = 1;
     out->negative_was_cached = 1;
-    std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
-                  session->progress.progress_id.c_str());
-    session->progress.done = true;
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
+                      session->progress.progress_id.c_str());
+        session->progress.done = true;
+    }
 
     if (out_json) {
         Json reply = Json::object();
@@ -1697,9 +1824,12 @@ spk_status spk_export_di(spk_session* session, const char* print_stock, spk_resu
         std::chrono::steady_clock::now() - started).count();
     out->reprint = 1;
     out->negative_was_cached = 1;
-    std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
-                  session->progress.progress_id.c_str());
-    session->progress.done = true;
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
+                      session->progress.progress_id.c_str());
+        session->progress.done = true;
+    }
 
     if (out_json) {
         Json reply = Json::object();
@@ -1779,9 +1909,12 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
         std::chrono::steady_clock::now() - started).count();
     out->reprint = 1;
     out->negative_was_cached = 1;
-    std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
-                  session->progress.progress_id.c_str());
-    session->progress.done = true;
+    {
+        std::lock_guard<std::mutex> plk(session->progress_lock);
+        std::snprintf(out->progress_id, sizeof out->progress_id, "%s",
+                      session->progress.progress_id.c_str());
+        session->progress.done = true;
+    }
     if (out_json) {
         Json reply = Json::object();
         reply.set("encoding", Json(std::string("cineon")));
@@ -1824,6 +1957,7 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
     // compare against.
     const uint32_t live_edge_before = tier_long_edge(session->params, kTiers[0]);
 
+    Params candidate;
     if (stock_change) {
         // A stock change rebuilds the parameter tree, because it needs a
         // profile load and a fresh digest. `settings` is carried across
@@ -1854,21 +1988,24 @@ spk_status spk_set_params(spk_session* session, const char* params_delta_json, c
         // schema row to be read back through.
         apply_product_defaults(fresh, session->product_defaults);
         if (!digest(fresh, engine->neutral_filters, error)) { g_error = error; return SPK_ERR_USER; }
-        session->params = fresh;
+        candidate = std::move(fresh);
     } else {
-        apply_delta(session->params, delta);
+        candidate = session->params;
+        apply_delta(candidate, delta);
         // The one field whose meaning is a preset rather than a number: no
         // digest runs on this path, so the preset is re-read here.
-        if (delta.has("antihalation_removed")) apply_halation_preset(session->params);
+        if (delta.has("antihalation_removed")) apply_halation_preset(candidate);
     }
 
     if (rebuild) {
         std::string error;
         auto pipeline = std::make_unique<Pipeline>(engine->gpu, &engine->colour, &engine->blob,
                                                    &engine->setup_cache);
-        if (!pipeline->build(session->params, error)) { g_error = error; return SPK_ERR_USER; }
+        if (!pipeline->build(candidate, error)) { g_error = error; return SPK_ERR_USER; }
+        session->params = std::move(candidate);
         session->pipeline = std::move(pipeline);
     } else {
+        session->params = std::move(candidate);
         // The live path: written straight onto the pipeline's own copy, which
         // re-derives the enlarger's cheap constants on the next print run.
         session->pipeline->apply_live_delta(delta);

@@ -1,13 +1,17 @@
 package com.shawn.zhaoye
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
@@ -87,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -140,7 +145,7 @@ fun DarkroomScreenV2(
         if (vm.statusIsError) haptics.perform(HapticCue.Error)
     }
 
-    LaunchedEffect(zoomScale, vm.preview) {
+    LaunchedEffect(zoomScale, vm.preview, comparing) {
         if (zoomScale > 1.5f && !comparing) {
             kotlinx.coroutines.delay(350)
             vm.requestInspection()
@@ -181,6 +186,23 @@ fun DarkroomScreenV2(
     val pickFile = rememberLauncherForActivityResult(OpenRawFile()) { uri ->
         if (uri != null) vm.open(uri)
     }
+    val requestStoragePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) vm.export(ExportTarget.Gallery)
+        else vm.reportStoragePermissionDenied()
+    }
+    val startExport: (ExportTarget) -> Unit = { target ->
+        if (target == ExportTarget.Gallery &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestStoragePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            vm.export(target)
+        }
+    }
     val openGallery: () -> Unit = {
         comparing = false
         if (hasSystemPicker) {
@@ -202,9 +224,12 @@ fun DarkroomScreenV2(
     ) {
         val isWidePane = maxWidth >= 600.dp
         val sideDockWidth = if (maxWidth >= 820.dp) 360.dp else 300.dp
+        LaunchedEffect(isWidePane) {
+            if (vm.isScrubbing) vm.finishAdjustment()
+        }
 
-        @Composable
-        fun PreviewPane(modifier: Modifier) {
+        val previewPane = remember {
+            movableContentOf<Modifier, Boolean> { modifier, wide ->
             Column(modifier) {
                 V2Header()
 
@@ -398,7 +423,7 @@ fun DarkroomScreenV2(
                     )
                 }
 
-                if (isWidePane) {
+                if (wide) {
                     V2BottomNavigation(
                         canUseImage = vm.hasFrame,
                         canCompare = vm.hasFrame && vm.originalPreview != null,
@@ -411,11 +436,12 @@ fun DarkroomScreenV2(
                     )
                 }
             }
+            }
         }
 
         if (isWidePane) {
             Row(Modifier.fillMaxSize()) {
-                PreviewPane(Modifier.weight(1f).fillMaxHeight())
+                previewPane(Modifier.weight(1f).fillMaxHeight(), true)
                 Box(
                     Modifier
                         .width(1.dp)
@@ -435,7 +461,7 @@ fun DarkroomScreenV2(
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                PreviewPane(Modifier.fillMaxWidth().weight(1f))
+                previewPane(Modifier.fillMaxWidth().weight(1f), false)
                 EditorDock(
                     vm = vm,
                     group = group,
@@ -466,7 +492,7 @@ fun DarkroomScreenV2(
             initialTarget = target,
             onExport = {
                 exportTarget = null
-                vm.export(it)
+                startExport(it)
             },
             onDismiss = { exportTarget = null },
         )
@@ -686,8 +712,8 @@ private fun EditorDock(
                     )
                 }
                 2 -> {
-                    DockHeading("胶片与相纸")
-                    StockRow(vm, onFilm = onFilm, onPaper = onPaper)
+                    DockHeading("胶片与相纸", enabled = enabled)
+                    StockRow(vm, onFilm = onFilm, onPaper = onPaper, enabled = enabled)
                     Text(
                         "胶片与相纸会改变底片响应，松手后直接生成正式预览。",
                         color = Faint,
@@ -696,19 +722,19 @@ private fun EditorDock(
                     )
                 }
                 else -> {
-                    DockHeading("片边与日期")
-                    EdgeRow(vm)
+                    DockHeading("片边与日期", enabled = enabled)
+                    EdgeRow(vm, enabled = enabled)
                     if (vm.overscanOn) {
-                        ChoiceRow("画幅", FORMATS, vm.filmFormat) {
+                        ChoiceRow("画幅", FORMATS, vm.filmFormat, enabled = enabled) {
                             vm.update { vm.filmFormat = it }
                         }
-                        ChoiceRow("片门", GATES, vm.gate) {
+                        ChoiceRow("片门", GATES, vm.gate, enabled = enabled) {
                             vm.update { vm.gate = it }
                         }
-                        ChoiceRow("齿孔那儿看什么", HOLES, vm.holes) {
+                        ChoiceRow("齿孔那儿看什么", HOLES, vm.holes, enabled = enabled) {
                             vm.update { vm.holes = it }
                         }
-                        ChoiceRow("片边之外", CARRIERS, vm.carrier) {
+                        ChoiceRow("片边之外", CARRIERS, vm.carrier, enabled = enabled) {
                             vm.update { vm.carrier = it }
                         }
                         ChoiceRow(
@@ -721,6 +747,7 @@ private fun EditorDock(
                                 "" to "不印",
                             ),
                             vm.edgeText,
+                            enabled = enabled,
                         ) { vm.update { vm.edgeText = it } }
                         ParamSlider(
                             "边缘雾", vm.fog, 0f..2f,
@@ -728,6 +755,7 @@ private fun EditorDock(
                             onChange = { v -> vm.updateLive { vm.fog = v } },
                             onFinished = vm::finishAdjustment,
                             resetValue = 1f,
+                            enabled = enabled,
                         )
                     }
                     if (vm.dateOn) {
@@ -736,10 +764,11 @@ private fun EditorDock(
                             vm.dateFromPhoto,
                             vm.dateMillis,
                             vm.shootDateAvailable,
+                            enabled = enabled,
                             onPick = vm::chooseDate,
                             onUsePhoto = vm::useShootDate,
                         )
-                        ChoiceRow("日期位置", CORNERS, vm.dateCorner) {
+                        ChoiceRow("日期位置", CORNERS, vm.dateCorner, enabled = enabled) {
                             vm.update { vm.dateCorner = it }
                         }
                     }

@@ -106,7 +106,8 @@ void main() {
     const uint i = spk_global_index();
     if (i >= meta.v[0]) return;
     const uint cw = uint(p(P_CW));
-    const vec2 st = canvas_to_film(float(i % cw), float(i / cw));
+    const uint row0 = meta.v[1];
+    const vec2 st = canvas_to_film(float(i % cw), float(i / cw + row0));
     const float W = p(P_FILM_W), px = p(P_PX);
     const float on_strip = p(P_CARRIER) > 1.5 ? 1.0 : clamp(min(st.y, W - st.y) / px + 0.5, 0.0, 1.0);
     float in_film = 1.0;

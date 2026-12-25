@@ -70,12 +70,13 @@ void main() {
     float sq = sqrt(abs(J) / 100.0);
     float C = t > 0.0 ? pow(t, 0.9) * sq * e_c : 0.0;
     float Mp = log(1.0 + 0.0228 * C * FL4) / 0.0228;
-    float Jp = 1.7 * J / (1.0 + 0.007 * J);
+    float jp_denom = 1.0 + 0.007 * J;
+    float Jp = (abs(jp_denom) > 1e-6) ? (1.7 * J / jp_denom) : 0.0;
 
-    if (lc_active != 0u) {
+    if (lc_active != 0u && L_white > 1e-6) {
         float Ln = Jp / L_white;
         if (Ln > lc_threshold) {
-            float lsc = lc_limit - lc_threshold;
+            float lsc = max(lc_limit - lc_threshold, 1e-6);
             float lx = (Ln - lc_threshold) / lsc;
             float ly = lx / pow(1.0 + pow(lx, lc_power), 1.0 / lc_power);
             Ln = lc_threshold + lsc * ly;
@@ -109,8 +110,10 @@ void main() {
     }
     float Mp_new = d * safe_value;
     float M_new = (exp(Mp_new * 0.0228) - 1.0) / 0.0228;
-    float J_new = Jp / (1.7 - 0.007 * Jp);
-    float C_new = M_new / FL4;
+    float jp_inv_denom = 1.7 - 0.007 * Jp;
+    float J_new = (jp_inv_denom > 1e-4) ? (Jp / jp_inv_denom) : (Jp / 1e-4);
+    if (isnan(J_new) || isinf(J_new)) J_new = 0.0;
+    float C_new = M_new / max(FL4, 1e-6);
     float sJ2 = J_new >= 0.0 ? 1.0 : -1.0;
     float A2 = A_w * sJ2 * pow(abs(J_new) / 100.0, 1.0 / (c_value * z));
     float sq2 = sqrt(abs(J_new) / 100.0);

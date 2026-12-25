@@ -2,9 +2,13 @@ package com.shawn.zhaoye
 
 import android.content.Context
 import android.text.Html
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -80,13 +84,21 @@ object UpdateChecker {
     suspend fun check(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val current = currentVersion(context)
         val outcomes = mutableListOf<SourceOutcome>()
-        supervisorScope {
-            val channel = Channel<SourceOutcome>(manifestUrls.size)
-            val jobs = manifestUrls.map { url ->
-                launch(Dispatchers.IO) {
+        val probeScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
+        )
+        val callerCancel = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) probeScope.cancel()
+        }
+        val channel = Channel<SourceOutcome>(manifestUrls.size)
+        try {
+            manifestUrls.forEach { url ->
+                probeScope.launch {
                     val outcome = try {
                         val info = fetchManifest(url, current)
                         SourceOutcome.Ok(info)
+                    } catch (c: CancellationException) {
+                        throw c
                     } catch (e: ManifestFormatException) {
                         SourceOutcome.Invalid(url, e.message ?: "invalid manifest")
                     } catch (e: JSONException) {
@@ -116,7 +128,9 @@ object UpdateChecker {
                     firstSuccessAt = System.currentTimeMillis()
                 }
             }
-            jobs.forEach { it.cancel() }
+        } finally {
+            callerCancel?.dispose()
+            probeScope.cancel()
             channel.close()
         }
 
@@ -133,6 +147,8 @@ object UpdateChecker {
                 val feedInfo = fetchReleaseFeed(current)
                 if (feedInfo != null) SourceOutcome.Ok(feedInfo)
                 else SourceOutcome.Invalid("$GITHUB_RELEASES_PAGE.atom", "empty release feed")
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 SourceOutcome.Network("$GITHUB_RELEASES_PAGE.atom", t.message ?: t.javaClass.simpleName)
             }
@@ -221,17 +237,20 @@ object UpdateChecker {
 
     private class ManifestFormatException(message: String) : IllegalStateException(message)
 
-    private fun fetchManifest(url: String, current: String): UpdateInfo {
+    private fun JSONObject.optCleanString(key: String): String =
+        if (isNull(key)) "" else optString(key).trim()
+
+    private suspend fun fetchManifest(url: String, current: String): UpdateInfo {
         val root = JSONObject(fetchText(url, "application/json", current))
-        val version = root.optString("version").trim().trimStart('v', 'V')
+        val version = root.optCleanString("version").trimStart('v', 'V')
         if (version.isEmpty() || versionParts(version).isEmpty()) {
             throw ManifestFormatException("missing or invalid version")
         }
-        val rawGithubApk = root.optString("github_apk_url").trim()
-        val rawGithubPage = root.optString("github_release_url").trim()
-        val rawDomestic = root.optString("domestic_url").trim()
-        val rawBaidu = root.optString("baidu_url").trim()
-        val rawWebsite = root.optString("website_url").trim()
+        val rawGithubApk = root.optCleanString("github_apk_url")
+        val rawGithubPage = root.optCleanString("github_release_url")
+        val rawDomestic = root.optCleanString("domestic_url")
+        val rawBaidu = root.optCleanString("baidu_url")
+        val rawWebsite = root.optCleanString("website_url")
 
         // If any supplied URL points to an untrusted host, reject the entire manifest
         // from this mirror rather than silently trusting its version number.
@@ -251,10 +270,10 @@ object UpdateChecker {
         val githubPage = trustedUrl(rawGithubPage, UrlKind.Github, "$GITHUB_RELEASES_PAGE/tag/v$version")
         val githubApk = trustedUrl(rawGithubApk, UrlKind.Github, githubPage)
         val domestic = trustedUrl(rawDomestic, UrlKind.Domestic, DOMESTIC_DOWNLOAD_URL)
-        val domesticPassword = root.optString("domestic_password")
+        val domesticPassword = root.optCleanString("domestic_password")
             .ifBlank { DOMESTIC_DOWNLOAD_PASSWORD }
         val baidu = trustedUrl(rawBaidu, UrlKind.Baidu, BAIDU_DOWNLOAD_URL)
-        val baiduPassword = root.optString("baidu_password")
+        val baiduPassword = root.optCleanString("baidu_password")
             .ifBlank { BAIDU_DOWNLOAD_PASSWORD }
         val website = trustedUrl(rawWebsite, UrlKind.Website, WEBSITE_URL)
         return UpdateInfo(
@@ -266,13 +285,13 @@ object UpdateChecker {
             baiduUrl = baidu,
             baiduPassword = baiduPassword,
             websiteUrl = website,
-            notes = root.optString("release_notes").trim().take(1_600),
+            notes = root.optCleanString("release_notes").take(1_600),
             source = url,
         )
     }
 
     /** Used when a release exists but its manifest is temporarily unavailable. */
-    private fun fetchReleaseFeed(current: String): UpdateInfo? {
+    private suspend fun fetchReleaseFeed(current: String): UpdateInfo? {
         val feedUrl = "$GITHUB_RELEASES_PAGE.atom"
         val feed = fetchText(
             feedUrl,
@@ -316,7 +335,7 @@ object UpdateChecker {
         )
     }
 
-    private fun fetchText(url: String, accept: String, current: String): String {
+    private suspend fun fetchText(url: String, accept: String, current: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 4_000
             readTimeout = 5_000
@@ -326,6 +345,13 @@ object UpdateChecker {
             setRequestProperty("User-Agent", "Zhaoye/$current")
             setRequestProperty("Cache-Control", "no-cache")
         }
+        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { connection.disconnect() }
+                }
+            }
+        }
         try {
             val code = connection.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
@@ -333,6 +359,7 @@ object UpdateChecker {
             }
             return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
+            handle?.dispose()
             connection.disconnect()
         }
     }

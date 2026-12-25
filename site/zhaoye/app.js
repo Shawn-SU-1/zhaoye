@@ -1,14 +1,14 @@
 const fallback = {
-  version: "0.2.6.1",
-  sha256: "f3322609fec8383190501bb2b1e933b909bc4241cb20413d5c619461bce63b7c",
-  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.6.1",
-  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.1/Zhaoye-0.2.6.1-arm64-v8a.apk",
+  version: "0.2.6.5",
+  sha256: "91e6bd17f52c9e4483b4a64303f1339956515d9a7f0b09e410fb1e32baf3c609",
+  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.6.5",
+  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.5/Zhaoye-0.2.6.5-arm64-v8a.apk",
   domestic_url: "https://wwbjy.lanzouv.com/b0hebl34b",
   domestic_password: "23nt",
   baidu_url: "https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec",
   baidu_password: "h1ec",
   website_url: "https://zhaoye.8889.hair",
-  stargazers_count: 5
+  stargazers_count: 11
 };
 
 const versionBadge = document.querySelector("#version-badge");
@@ -373,17 +373,22 @@ const EN_CITY_NAMES = {
 
 function readInitialLang() {
   const param = new URLSearchParams(window.location.search).get("lang");
-  if (param === "en" || param === "zh" || param === "ja") return param;
+  if (param === "en" || param === "zh" || param === "ja") {
+    return { lang: param, fromUrl: true };
+  }
   try {
     const stored = localStorage.getItem("zhaoye_lang");
-    if (stored === "en" || stored === "zh" || stored === "ja") return stored;
+    if (stored === "en" || stored === "zh" || stored === "ja") {
+      return { lang: stored, fromUrl: false };
+    }
   } catch {
     // Default to Chinese if storage is unavailable.
   }
-  return "zh";
+  return { lang: "zh", fromUrl: false };
 }
 
-let currentLang = readInitialLang();
+const initialLangState = readInitialLang();
+let currentLang = initialLangState.lang;
 const zhDefaults = {
   title: document.title,
   description: document.querySelector('meta[name="description"]')?.getAttribute("content") || "",
@@ -676,8 +681,6 @@ function loadChangelog(lang) {
     });
 }
 
-loadChangelog(currentLang);
-
 previous?.addEventListener("click", () => setIndex(currentIndex - 1));
 next?.addEventListener("click", () => setIndex(currentIndex + 1));
 track?.addEventListener("scroll", () => {
@@ -748,7 +751,16 @@ const GALLERY_AUTOPLAY_DELAY = 4_000;
 
 function photoTitle(button) {
   const caption = button.closest("figure")?.querySelector("figcaption");
-  return (caption?.textContent || "").replace(/^\s*\d+\s*/, "").trim();
+  if (!caption) return "";
+  const clone = caption.cloneNode(true);
+  const indexEl = clone.querySelector("span");
+  indexEl?.remove();
+  const placeEl = clone.querySelector("em");
+  const place = (placeEl?.textContent || "").trim();
+  placeEl?.remove();
+  const title = (clone.textContent || "").trim();
+  if (title && place) return `${title} · ${place}`;
+  return title || place;
 }
 
 function showLightboxPhoto(position) {
@@ -808,6 +820,10 @@ function closeLightbox() {
     lightboxImage.classList.remove("is-changing");
     lightboxTrigger?.focus();
     scheduleGalleryAutoplay();
+    if (consentDeferred && !readConsent()) {
+      consentDeferred = false;
+      showConsent();
+    }
   }, reduceMotion ? 0 : 300);
 }
 
@@ -820,6 +836,9 @@ lightbox?.addEventListener("click", (event) => {
 lightbox?.addEventListener("pointerdown", (event) => {
   lightboxTouchX = event.clientX;
 });
+lightbox?.addEventListener("pointercancel", () => {
+  lightboxTouchX = null;
+});
 lightbox?.addEventListener("pointerup", (event) => {
   if (lightboxTouchX == null) return;
   const distance = event.clientX - lightboxTouchX;
@@ -828,10 +847,28 @@ lightbox?.addEventListener("pointerup", (event) => {
   showLightboxPhoto(lightboxPosition + (distance < 0 ? 1 : -1));
 });
 document.addEventListener("keydown", (event) => {
-  if (lightbox.hidden) return;
-  if (event.key === "Escape") closeLightbox();
-  if (event.key === "ArrowLeft") showLightboxPhoto(lightboxPosition - 1);
-  if (event.key === "ArrowRight") showLightboxPhoto(lightboxPosition + 1);
+  if (lightbox && !lightbox.hidden) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeLightbox();
+      return;
+    }
+    if (event.key === "ArrowLeft") showLightboxPhoto(lightboxPosition - 1);
+    if (event.key === "ArrowRight") showLightboxPhoto(lightboxPosition + 1);
+    return;
+  }
+  if (event.key === "Escape") {
+    if (langMenu && !langMenu.hidden) {
+      event.preventDefault();
+      setLangMenuOpen(false);
+      langToggle?.focus();
+      return;
+    }
+    if (consentBanner && !consentBanner.hidden) {
+      event.preventDefault();
+      hideConsent();
+    }
+  }
 });
 
 function updateGalleryPlayButton() {
@@ -875,27 +912,42 @@ function setGalleryAutoplay(enabled, delay = GALLERY_AUTOPLAY_DELAY) {
   else clearGalleryAutoplay();
 }
 
+function galleryMaxIndex() {
+  if (!galleryGrid || gallerySlides.length <= 1) return 0;
+  const baseLeft = gallerySlides[0].offsetLeft;
+  const maxScroll = Math.max(0, galleryGrid.scrollWidth - galleryGrid.clientWidth);
+  if (maxScroll <= 1) return 0;
+  for (let i = 0; i < gallerySlides.length; i += 1) {
+    if (gallerySlides[i].offsetLeft - baseLeft >= maxScroll - 2) {
+      return i;
+    }
+  }
+  return gallerySlides.length - 1;
+}
+
 function updateGalleryPosition(index = galleryPositionIndex, behavior = "auto") {
   if (!galleryGrid || !gallerySlides.length) return;
-  galleryPositionIndex =
-    ((index % gallerySlides.length) + gallerySlides.length) % gallerySlides.length;
+  const maxIndex = galleryMaxIndex();
+  const stepCount = maxIndex + 1;
+  galleryPositionIndex = ((index % stepCount) + stepCount) % stepCount;
   const first = gallerySlides[0];
   const target = gallerySlides[galleryPositionIndex];
   if (behavior !== "none") {
+    const maxScroll = Math.max(0, galleryGrid.scrollWidth - galleryGrid.clientWidth);
     galleryGrid.scrollTo({
-      left: Math.max(0, target.offsetLeft - first.offsetLeft),
+      left: Math.min(maxScroll, Math.max(0, target.offsetLeft - first.offsetLeft)),
       behavior,
     });
   }
   if (galleryPosition) {
     galleryPosition.textContent =
-      `${String(galleryPositionIndex + 1).padStart(2, "0")} / ${String(gallerySlides.length).padStart(2, "0")}`;
+      `${String(galleryPositionIndex + 1).padStart(2, "0")} / ${String(stepCount).padStart(2, "0")}`;
   }
   if (galleryProgress) {
-    galleryProgress.style.width = `${((galleryPositionIndex + 1) / gallerySlides.length) * 100}%`;
+    galleryProgress.style.width = `${((galleryPositionIndex + 1) / stepCount) * 100}%`;
   }
-  if (galleryPrev) galleryPrev.disabled = gallerySlides.length <= 1;
-  if (galleryNext) galleryNext.disabled = gallerySlides.length <= 1;
+  if (galleryPrev) galleryPrev.disabled = stepCount <= 1;
+  if (galleryNext) galleryNext.disabled = stepCount <= 1;
 }
 
 galleryPrev?.addEventListener("click", () => {
@@ -919,16 +971,19 @@ galleryGrid?.addEventListener("scroll", () => {
   galleryScrollFrame = window.requestAnimationFrame(() => {
     galleryScrollFrame = 0;
     const baseLeft = gallerySlides[0].offsetLeft;
+    const maxScroll = Math.max(0, galleryGrid.scrollWidth - galleryGrid.clientWidth);
     const scrollLeft = galleryGrid.scrollLeft;
+    const maxIndex = galleryMaxIndex();
     let nextIndex = 0;
     let nearest = Number.POSITIVE_INFINITY;
-    gallerySlides.forEach((slide, index) => {
-      const distance = Math.abs(slide.offsetLeft - baseLeft - scrollLeft);
+    for (let index = 0; index <= maxIndex; index += 1) {
+      const targetLeft = Math.min(maxScroll, Math.max(0, gallerySlides[index].offsetLeft - baseLeft));
+      const distance = Math.abs(targetLeft - scrollLeft);
       if (distance < nearest) {
         nearest = distance;
         nextIndex = index;
       }
-    });
+    }
     if (nextIndex !== galleryPositionIndex) updateGalleryPosition(nextIndex, "none");
   });
 }, { passive: true });
@@ -1080,6 +1135,14 @@ function canonicalCountry(place) {
   return country;
 }
 
+function parseCoord(value, min, max) {
+  if (value === null || value === undefined || typeof value === "boolean") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) return null;
+  return num;
+}
+
 function mergeLocations(rawLocations) {
   const merged = new Map();
   for (const place of rawLocations) {
@@ -1089,8 +1152,9 @@ function mergeLocations(rawLocations) {
     const key = `${location}\u0000${country}`;
     const visits = Number(place.visits || 0);
     const visitors = Number(place.visitors || 0);
-    const lat = Number(place.lat);
-    const lon = Number(place.lon);
+    const lat = parseCoord(place.lat, -90, 90);
+    const lon = parseCoord(place.lon, -180, 180);
+    const hasCoords = lat !== null && lon !== null;
     const current = merged.get(key);
     if (!current) {
       merged.set(key, {
@@ -1100,8 +1164,8 @@ function mergeLocations(rawLocations) {
         country_code: String(place.country_code || "").toUpperCase(),
         visits,
         visitors,
-        lat,
-        lon,
+        lat: hasCoords ? lat : null,
+        lon: hasCoords ? lon : null,
       });
       continue;
     }
@@ -1109,8 +1173,8 @@ function mergeLocations(rawLocations) {
     const addWeight = Math.max(1, visits);
     current.visits += visits;
     current.visitors += visitors;
-    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      if (Number.isFinite(current.lat) && Number.isFinite(current.lon)) {
+    if (hasCoords) {
+      if (current.lat !== null && current.lon !== null) {
         const totalWeight = prevWeight + addWeight;
         current.lat = (current.lat * prevWeight + lat * addWeight) / totalWeight;
         current.lon = (current.lon * prevWeight + lon * addWeight) / totalWeight;
@@ -1192,14 +1256,14 @@ function renderStats(data) {
   statUpdated.textContent = recentLabel(data.updated_at);
 
   const locations = mergeLocations(Array.isArray(data.locations) ? data.locations : []);
-  const maximum = Math.max(1, ...locations.map((place) => place.visits || 0));
+  const drawableLocations = locations.filter(
+    (place) => Number.isFinite(place.lon) && Number.isFinite(place.lat),
+  );
+  const maximum = Math.max(1, ...drawableLocations.map((place) => place.visits || 0));
   visitorMapPoints.replaceChildren();
-  visitorMapEmpty.hidden = locations.length > 0;
+  visitorMapEmpty.hidden = drawableLocations.length > 0;
 
-  const drawableLocations = [];
-  for (const [index, place] of locations.entries()) {
-    if (!Number.isFinite(place.lon) || !Number.isFinite(place.lat)) continue;
-    drawableLocations.push(place);
+  for (const [index, place] of drawableLocations.entries()) {
     const marker = document.createElement("button");
     marker.type = "button";
     marker.className = "map-point";
@@ -1222,8 +1286,11 @@ function renderStats(data) {
 }
 
 let lastStatsRefreshAt = 0;
+let statsApplySeq = 0;
+let consentDeferred = false;
 
 async function refreshStats() {
+  const seq = ++statsApplySeq;
   lastStatsRefreshAt = Date.now();
   try {
     const response = await fetch("/api/zhaoye/stats", {
@@ -1231,7 +1298,8 @@ async function refreshStats() {
       credentials: "same-origin",
     });
     if (response.ok) {
-      renderStats(await response.json());
+      const data = await response.json();
+      if (seq === statsApplySeq && data?.ok) renderStats(data);
     }
   } catch {
     // Analytics is non-essential and must never interrupt the page.
@@ -1241,8 +1309,9 @@ async function refreshStats() {
 }
 
 async function reportVisit() {
-  if (visitReported || readConsent() !== "accepted") return;
+  if (visitReported || readConsent() !== "accepted") return false;
   visitReported = true;
+  const seq = ++statsApplySeq;
   try {
     const response = await fetch("/api/zhaoye/visit", {
       method: "POST",
@@ -1253,39 +1322,53 @@ async function reportVisit() {
     });
     if (response.ok) {
       const data = await response.json();
-      if (data.ok) renderStats(data);
+      if (data?.ok) {
+        if (seq === statsApplySeq) {
+          lastStatsRefreshAt = Date.now();
+          renderStats(data);
+        }
+        if (!liveStars) fetchGithubStarsFallback();
+        return true;
+      }
     }
   } catch {
     // Counting a visit is optional; the static site remains fully functional.
   }
+  return false;
 }
 
 const initialConsent = readConsent();
 if (initialConsent) {
   hideConsent(true);
-  if (initialConsent === "accepted") reportVisit();
 } else {
-  consentTimer = window.setTimeout(showConsent, reduceMotion ? 0 : 900);
+  consentTimer = window.setTimeout(() => {
+    if (lightbox && !lightbox.hidden) {
+      consentDeferred = true;
+      return;
+    }
+    showConsent();
+  }, reduceMotion ? 0 : 900);
 }
 
 consentAccept?.addEventListener("click", () => {
+  consentDeferred = false;
   setConsent("accepted");
-  reportVisit();
+  reportVisit().then((ok) => {
+    if (!ok) refreshStats();
+  });
 });
 consentEssential?.addEventListener("click", () => {
+  consentDeferred = false;
   setConsent("essential");
 });
 consentClose?.addEventListener("click", () => {
+  consentDeferred = false;
   hideConsent();
 });
 consentSettings?.addEventListener("click", () => {
+  consentDeferred = false;
   showConsent();
   consentClose?.focus();
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && consentBanner && !consentBanner.hidden) {
-    hideConsent();
-  }
 });
 
 function setLangMenuOpen(open) {
@@ -1294,7 +1377,19 @@ function setLangMenuOpen(open) {
   langToggle.setAttribute("aria-expanded", String(open));
 }
 
-function applyLanguage(lang, persist = true) {
+function syncLangUrlParam(lang) {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("lang")) {
+      url.searchParams.set("lang", lang);
+      window.history.replaceState(null, "", url.toString());
+    }
+  } catch {
+    // Ignore history errors in restricted contexts.
+  }
+}
+
+function applyLanguage(lang, persist = true, syncUrl = false) {
   currentLang = lang === "en" || lang === "ja" ? lang : "zh";
   const dict = LANG_STRINGS[currentLang] || null;
   document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
@@ -1330,6 +1425,7 @@ function applyLanguage(lang, persist = true) {
       // Storage may be disabled in private browsing.
     }
   }
+  if (syncUrl) syncLangUrlParam(currentLang);
   showStars(cachedStars, liveStars);
   updateGalleryPlayButton();
   updateConsentStatusLabel();
@@ -1346,7 +1442,7 @@ langToggle?.addEventListener("click", (event) => {
 });
 langOptions.forEach((btn) => {
   btn.addEventListener("click", () => {
-    applyLanguage(btn.dataset.langOption || "zh");
+    applyLanguage(btn.dataset.langOption || "zh", true, true);
     setLangMenuOpen(false);
   });
 });
@@ -1355,173 +1451,21 @@ document.addEventListener("click", (event) => {
     setLangMenuOpen(false);
   }
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
-    setLangMenuOpen(false);
-    langToggle?.focus();
-  }
-});
 
-applyLanguage(currentLang, false);
+applyLanguage(currentLang, initialLangState.fromUrl, false);
 
-refreshStats();
+if (initialConsent === "accepted") {
+  reportVisit().then((ok) => {
+    if (!ok) refreshStats();
+  });
+} else {
+  refreshStats();
+}
 window.setInterval(() => {
-  if (!document.hidden) function setLangMenuOpen(open) {
-  if (!langMenu || !langToggle) return;
-  langMenu.hidden = !open;
-  langToggle.setAttribute("aria-expanded", String(open));
-}
-
-function applyLanguage(lang, persist = true) {
-  currentLang = lang === "en" || lang === "ja" ? lang : "zh";
-  const dict = LANG_STRINGS[currentLang] || null;
-  document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
-  document.title = dict ? dict.page_title : zhDefaults.title;
-  const metaDesc = document.querySelector('meta[name="description"]');
-  if (metaDesc) {
-    metaDesc.setAttribute("content", dict ? dict.page_description : zhDefaults.description);
-  }
-  zhDefaults.text.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n");
-    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
-  });
-  zhDefaults.html.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
-  });
-  zhDefaults.alt.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-alt");
-    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
-  });
-  zhDefaults.aria.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
-  });
-  if (langCode) langCode.textContent = LANG_BADGE_LABELS[currentLang] || "中文";
-  langOptions.forEach((btn) => {
-    btn.setAttribute("aria-checked", String(btn.dataset.langOption === currentLang));
-  });
-  if (persist) {
-    try {
-      localStorage.setItem("zhaoye_lang", currentLang);
-    } catch {
-      // Storage may be disabled in private browsing.
-    }
-  }
-  showStars(cachedStars, liveStars);
-  updateGalleryPlayButton();
-  updateConsentStatusLabel();
-  loadChangelog(currentLang);
-  if (lastStatsData) renderStats(lastStatsData);
-  if (lightbox && !lightbox.hidden && galleryButtons[lightboxPosition]) {
-    lightboxName.textContent = photoTitle(galleryButtons[lightboxPosition]);
-  }
-}
-
-langToggle?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  setLangMenuOpen(Boolean(langMenu?.hidden));
-});
-langOptions.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    applyLanguage(btn.dataset.langOption || "zh");
-    setLangMenuOpen(false);
-  });
-});
-document.addEventListener("click", (event) => {
-  if (langMenu && !langMenu.hidden && !langSwitcher?.contains(event.target)) {
-    setLangMenuOpen(false);
-  }
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
-    setLangMenuOpen(false);
-    langToggle?.focus();
-  }
-});
-
-applyLanguage(currentLang, false);
-
-refreshStats();
+  if (!document.hidden) refreshStats();
 }, 60_000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - lastStatsRefreshAt >= 60_000) {
-    function setLangMenuOpen(open) {
-  if (!langMenu || !langToggle) return;
-  langMenu.hidden = !open;
-  langToggle.setAttribute("aria-expanded", String(open));
-}
-
-function applyLanguage(lang, persist = true) {
-  currentLang = lang === "en" || lang === "ja" ? lang : "zh";
-  const dict = LANG_STRINGS[currentLang] || null;
-  document.documentElement.lang = currentLang === "en" ? "en" : currentLang === "ja" ? "ja" : "zh-CN";
-  document.title = dict ? dict.page_title : zhDefaults.title;
-  const metaDesc = document.querySelector('meta[name="description"]');
-  if (metaDesc) {
-    metaDesc.setAttribute("content", dict ? dict.page_description : zhDefaults.description);
-  }
-  zhDefaults.text.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n");
-    el.textContent = dict && dict[key] !== undefined ? dict[key] : zhVal;
-  });
-  zhDefaults.html.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-html");
-    el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
-  });
-  zhDefaults.alt.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-alt");
-    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
-  });
-  zhDefaults.aria.forEach((zhVal, el) => {
-    const key = el.getAttribute("data-i18n-aria");
-    el.setAttribute("aria-label", dict && dict[key] !== undefined ? dict[key] : zhVal);
-  });
-  if (langCode) langCode.textContent = LANG_BADGE_LABELS[currentLang] || "中文";
-  langOptions.forEach((btn) => {
-    btn.setAttribute("aria-checked", String(btn.dataset.langOption === currentLang));
-  });
-  if (persist) {
-    try {
-      localStorage.setItem("zhaoye_lang", currentLang);
-    } catch {
-      // Storage may be disabled in private browsing.
-    }
-  }
-  showStars(cachedStars, liveStars);
-  updateGalleryPlayButton();
-  updateConsentStatusLabel();
-  loadChangelog(currentLang);
-  if (lastStatsData) renderStats(lastStatsData);
-  if (lightbox && !lightbox.hidden && galleryButtons[lightboxPosition]) {
-    lightboxName.textContent = photoTitle(galleryButtons[lightboxPosition]);
-  }
-}
-
-langToggle?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  setLangMenuOpen(Boolean(langMenu?.hidden));
-});
-langOptions.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    applyLanguage(btn.dataset.langOption || "zh");
-    setLangMenuOpen(false);
-  });
-});
-document.addEventListener("click", (event) => {
-  if (langMenu && !langMenu.hidden && !langSwitcher?.contains(event.target)) {
-    setLangMenuOpen(false);
-  }
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && langMenu && !langMenu.hidden) {
-    setLangMenuOpen(false);
-    langToggle?.focus();
-  }
-});
-
-applyLanguage(currentLang, false);
-
-refreshStats();
+    refreshStats();
   }
 });

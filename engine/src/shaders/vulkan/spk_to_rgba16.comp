@@ -13,14 +13,19 @@ uint spk_global_index() {
     return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
 }
 
+uint pack_u16(float v) {
+    if (!(v > 0.0)) return 0u;
+    return uint(clamp(v, 0.0, 1.0) * 65535.0 + 0.5) & 0xffffu;
+}
+
 void main() {
     uint i = spk_global_index();
     if (i >= meta.value[0]) return;
     uint row = i / meta.value[1], column = i % meta.value[1];
     uint dst = row * meta.value[2] + column;
-    uint red = uint(clamp(input_data.value[3u * i], 0.0, 1.0) * 65535.0 + 0.5);
-    uint green = uint(clamp(input_data.value[3u * i + 1u], 0.0, 1.0) * 65535.0 + 0.5);
-    uint blue = uint(clamp(input_data.value[3u * i + 2u], 0.0, 1.0) * 65535.0 + 0.5);
-    output_data.value[2u * dst] = red | (green << 16u);
-    output_data.value[2u * dst + 1u] = blue | (65535u << 16u);
+    uint red = pack_u16(input_data.value[3u * i]);
+    uint green = pack_u16(input_data.value[3u * i + 1u]);
+    uint blue = pack_u16(input_data.value[3u * i + 2u]);
+    output_data.value[2u * dst] = (red & 0xffffu) | ((green & 0xffffu) << 16u);
+    output_data.value[2u * dst + 1u] = (blue & 0xffffu) | (65535u << 16u);
 }

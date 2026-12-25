@@ -46,6 +46,7 @@ section[id] { scroll-margin-top: 90px; }
   box-shadow: 0 10px 34px rgba(0,0,0,.2);
   backdrop-filter: blur(14px) saturate(1.08);
   opacity: 0;
+  pointer-events: none;
   transition: opacity .25s ease;
 }
 .nav.is-scrolled { border-color: rgba(230,180,95,.2); }
@@ -782,7 +783,7 @@ h2 { font: 600 clamp(32px, 4vw, 54px)/1.13 "Noto Serif SC", "Songti SC", serif; 
 .photo-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 95;
   display: grid;
   place-items: center;
   padding: 38px;
@@ -1593,8 +1594,10 @@ html[lang="en"] h2 {
   letter-spacing: -0.016em;
   text-wrap: balance;
 }
-html[lang="en"] .hero-stamp {
-  top: -152px;
+@media (min-width: 821px) {
+  html[lang="en"] .hero-stamp {
+    top: -152px;
+  }
 }
 html[lang="en"] .hero-stamp span {
   font-size: 48px;
@@ -1682,11 +1685,13 @@ html[lang="ja"] h1 {
   font: 600 clamp(38px, 5.2vw, 72px)/1.12 "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
   letter-spacing: .01em;
   margin: 18px 0 24px;
-  word-break: keep-all;
+  word-break: normal;
+  word-break: auto-phrase;
 }
 html[lang="ja"] h2 {
   font: 600 clamp(27px, 3.4vw, 44px)/1.24 "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;
-  word-break: keep-all;
+  word-break: normal;
+  word-break: auto-phrase;
 }
 html[lang="ja"] .features b {
   font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", Georgia, serif;

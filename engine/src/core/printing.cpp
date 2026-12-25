@@ -34,16 +34,16 @@ double mitchell(double t) {
 }
 
 int safe_index(int idx, int L) {
-    if (idx < 0) return -idx;
-    if (idx >= L) return 2 * (L - 1) - idx;
-    return idx;
+    if (idx < 0) idx = -idx;
+    if (idx >= L) idx = 2 * (L - 1) - idx;
+    return std::clamp(idx, 0, L - 1);
 }
 
 void base_frac(double coord, int L, int& base, double& frac) {
     const double upper = double(L - 1);
-    if (coord <= 0.0) coord = 0.0;
+    if (!(coord > 0.0)) coord = 0.0;
     if (coord >= upper) { base = L - 2; frac = 1.0; return; }
-    base = int(std::floor(coord));
+    base = std::clamp(int(std::floor(coord)), 0, L - 2);
     frac = coord - double(base);
 }
 

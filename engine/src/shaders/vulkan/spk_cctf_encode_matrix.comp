@@ -22,8 +22,8 @@ float encode(float value, uint mode) {
     switch (mode) {
         case 0u: return value <= 0.0031308 ? 12.92 * value
                       : 1.055 * signed_power(value, 1.0 / 2.4) - 0.055;
-        case 1u: return value < 1.0 / 512.0 ? value * 16.0 : pow(value, 1.0 / 1.8);
-        case 2u: return pow(value, 256.0 / 563.0);
+        case 1u: return value < 1.0 / 512.0 ? value * 16.0 : pow(max(value, 0.0), 1.0 / 1.8);
+        case 2u: return value <= 0.0 ? 0.0 : pow(value, 256.0 / 563.0);
         case 3u: {
             const float alpha = 1.099, beta = 0.018;
             return beta > value ? value * 4.5

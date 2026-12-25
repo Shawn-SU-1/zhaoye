@@ -35,6 +35,7 @@ object Diag {
 
     private const val CAP = 800
     private const val LOGCAT_TAIL = 220_000   // chars; the whole buffer can be megabytes
+    private const val CLIPBOARD_LOGCAT_TAIL = 80_000   // keeps Binder clip payload comfortably safe
 
     private val ring = ArrayDeque<String>()
     private val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -54,7 +55,7 @@ object Diag {
      * Everything the settings page shows. `engine` may be null before the
      * engine finishes coming up, which is itself worth recording.
      */
-    fun snapshot(context: Context, engineInfo: EngineDiagInfo): String {
+    fun snapshot(context: Context, engineInfo: EngineDiagInfo, logcatTail: Int = LOGCAT_TAIL): String {
         val sb = StringBuilder()
         sb.appendLine("照夜 · 诊断报告")
         sb.appendLine("生成时间 ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
@@ -89,9 +90,13 @@ object Diag {
         sb.appendLine()
 
         sb.appendLine("## Logcat（本进程）")
-        sb.appendLine(logcat())
+        sb.appendLine(logcat(logcatTail))
         return sb.toString()
     }
+
+    /** Size-bounded snapshot safe for Android's Binder clipboard limit. */
+    fun clipboardSnapshot(context: Context, engineInfo: EngineDiagInfo): String =
+        snapshot(context, engineInfo, logcatTail = CLIPBOARD_LOGCAT_TAIL)
 
     /** Writes the report under cacheDir and returns it, ready to be shared. */
     fun write(context: Context, engineInfo: EngineDiagInfo): File {
@@ -135,11 +140,11 @@ object Diag {
      * READ_LOGS. If a ROM disagrees the report still has the ring buffer, so
      * this failing is not fatal.
      */
-    private fun logcat(): String = runCatching {
+    private fun logcat(limit: Int = LOGCAT_TAIL): String = runCatching {
         val process = ProcessBuilder("logcat", "-d", "--pid=${android.os.Process.myPid()}", "-v", "time")
             .redirectErrorStream(true)
             .start()
-        val tail = StringBuilder(minOf(LOGCAT_TAIL, 32_768))
+        val tail = StringBuilder(minOf(limit, 32_768))
         var totalChars = 0L
         val buf = CharArray(8_192)
         process.inputStream.bufferedReader().use { reader ->
@@ -148,16 +153,16 @@ object Diag {
                 if (n <= 0) break
                 totalChars += n
                 tail.append(buf, 0, n)
-                if (tail.length > LOGCAT_TAIL + 32_768) {
-                    tail.delete(0, tail.length - LOGCAT_TAIL)
+                if (tail.length > limit + 32_768) {
+                    tail.delete(0, tail.length - limit)
                 }
             }
         }
         if (!process.waitFor(4, TimeUnit.SECONDS)) {
             process.destroyForcibly()
         }
-        if (tail.length > LOGCAT_TAIL) {
-            tail.delete(0, tail.length - LOGCAT_TAIL)
+        if (tail.length > limit) {
+            tail.delete(0, tail.length - limit)
         }
         val omitted = (totalChars - tail.length).coerceAtLeast(0L)
         if (omitted == 0L) tail.toString() else "…（前 $omitted 字符已省略）\n$tail"

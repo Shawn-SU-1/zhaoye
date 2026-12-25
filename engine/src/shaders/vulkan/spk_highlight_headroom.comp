@@ -1,0 +1,37 @@
+#version 450
+
+// Restores clipped lamp headroom for films without an antihalation layer,
+// matching nodes.metal's spk_highlight_headroom.
+// p = {1/clip, clip_from, clip_inv_span, headroom,
+//      1/mid-grey, floor_from, floor_inv_span}.
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) readonly buffer Input { float value[]; } x;
+layout(set = 0, binding = 1, std430) readonly buffer Params { float value[]; } p;
+layout(set = 0, binding = 2, std430) readonly buffer Meta { uint value[]; } n;
+layout(set = 0, binding = 3, std430) writeonly buffer Output { float value[]; } out_data;
+
+uint spk_global_index() {
+    return gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x) + gl_GlobalInvocationID.x;
+}
+
+float spk_smoothstep01(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+void main() {
+    uint i = spk_global_index();
+    if (i >= n.value[0]) return;
+    vec3 v = vec3(x.value[3u * i], x.value[3u * i + 1u], x.value[3u * i + 2u]);
+    float m = max(v.x, max(v.y, v.z));
+    float g = 1.0;
+    if (m > 0.0) {
+        float lm = log2(m);
+        float near_clip = spk_smoothstep01((lm + log2(p.value[0]) - p.value[1]) * p.value[2]);
+        float over_floor = spk_smoothstep01((lm + log2(p.value[4]) - p.value[5]) * p.value[6]);
+        g = exp2(p.value[3] * near_clip * over_floor);
+    }
+    out_data.value[3u * i] = v.x * g;
+    out_data.value[3u * i + 1u] = v.y * g;
+    out_data.value[3u * i + 2u] = v.z * g;
+}

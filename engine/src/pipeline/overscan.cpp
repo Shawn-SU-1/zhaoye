@@ -2387,7 +2387,10 @@ bool Pipeline::node_overscan(const Image& in, Image& out, std::string& error) {
 
 bool Pipeline::node_overscan_film_present(const Image& in, Image& out, std::string& error) {
     if (!overscan_wanted()) { out = in; return true; }
-    if (!overscan_.valid || in.w != overscan_.canvas_w || in.h != overscan_.canvas_h) {
+    const bool valid_band = (strip_plane_h_ == overscan_.canvas_h && in.h <= overscan_.canvas_h &&
+                             band_row0_ + in.h <= overscan_.canvas_h);
+    if (!overscan_.valid || in.w != overscan_.canvas_w ||
+        (!valid_band && in.h != overscan_.canvas_h)) {
         error = "overscan: the negative does not match this pipeline's overscan layout";
         return false;
     }
@@ -2396,16 +2399,19 @@ bool Pipeline::node_overscan_film_present(const Image& in, Image& out, std::stri
     overscan_params_block(P);
     gpu::BufferRef pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
     if (!pb || !alloc_like(in, out, error)) return false;
-    const uint32_t n[1] = {uint32_t(in.pixels())};
+    const uint32_t meta[2] = {uint32_t(in.pixels()), valid_band ? band_row0_ : 0u};
     return gpu_->dispatch("spk_overscan_film_present",
-                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(n, 1),
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(meta, 2),
                            gpu::Arg::buf(out.buf)},
                           in.pixels(), error);
 }
 
 bool Pipeline::node_overscan_light(const Image& in, Image& out, std::string& error) {
     if (!overscan_wanted()) { out = in; return true; }
-    if (!overscan_.valid || in.w != overscan_.canvas_w || in.h != overscan_.canvas_h) {
+    const bool valid_band = (strip_plane_h_ == overscan_.canvas_h && in.h <= overscan_.canvas_h &&
+                             band_row0_ + in.h <= overscan_.canvas_h);
+    if (!overscan_.valid || in.w != overscan_.canvas_w ||
+        (!valid_band && in.h != overscan_.canvas_h)) {
         error = "overscan: the print does not match this pipeline's overscan layout";
         return false;
     }
@@ -2414,9 +2420,9 @@ bool Pipeline::node_overscan_light(const Image& in, Image& out, std::string& err
     overscan_params_block(P);
     gpu::BufferRef pb = gpu_->upload(P.data(), P.size() * sizeof(float), error);
     if (!pb || !alloc_like(in, out, error)) return false;
-    const uint32_t n[1] = {uint32_t(in.pixels())};
+    const uint32_t meta[2] = {uint32_t(in.pixels()), valid_band ? band_row0_ : 0u};
     return gpu_->dispatch("spk_overscan_light",
-                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(n, 1),
+                          {gpu::Arg::buf(in.buf), gpu::Arg::buf(pb), gpu::Arg::inline_bytes(meta, 2),
                            gpu::Arg::buf(out.buf)},
                           in.pixels(), error);
 }

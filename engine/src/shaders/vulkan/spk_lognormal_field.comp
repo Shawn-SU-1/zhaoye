@@ -15,17 +15,21 @@ void main() {
     uint i = spk_global_index();
     uint n = meta[0], seed = meta[1], stream0 = meta[2], per_channel = meta[3];
     if (i >= n) return;
+    uint band_w = meta[4], tile_x0 = meta[5], tile_y0 = meta[6], full_w = meta[7];
+    uint rng_i = (band_w > 0u && full_w > 0u)
+        ? (i / band_w + tile_y0) * full_w + (i % band_w + tile_x0)
+        : i;
     float m = p[0], s = p[1];
     precise float sig = sqrt(log(1.0 + (s * s) / (m * m)));
     precise float mu = log(m) - 0.5 * sig * sig;
     if (per_channel != 0u) {
         for (uint ch = 0u; ch < 3u; ++ch) {
-            Rng rng = rng_init(i, stream0 + ch, seed);
+            Rng rng = rng_init(rng_i, stream0 + ch, seed);
             precise float v = exp(mu + sig * rng_normal(rng));
             dst[3u * i + ch] = v;
         }
     } else {
-        Rng rng = rng_init(i, stream0, seed);
+        Rng rng = rng_init(rng_i, stream0, seed);
         precise float v = exp(mu + sig * rng_normal(rng));
         dst[3u * i] = v; dst[3u * i + 1u] = v; dst[3u * i + 2u] = v;
     }

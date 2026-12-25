@@ -368,6 +368,346 @@ class AnalyticsAppTest(unittest.TestCase):
         self.assertIn("東京都", by_city)
         self.assertIn("釜山", by_city)
         self.assertEqual(len(body["locations"]), 24)
+        self.assertEqual(body["cities"], 24)
+        self.assertLessEqual(body["visitors"], body["views"])
+
+    def test_dongguan_aliases_merge_and_cap_without_inflating_or_inverting_visitors(self) -> None:
+        # Case A: 东莞 + 東莞 + Dongguan (CN) must merge into 1 bucket and cap once at 10.
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            for i in range(8):
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, '东莞', '中国', 'CN', 23.02, 113.75, '2026-12-25', '2026-12-25 00:00:00')",
+                    (f"v-{i}",),
+                )
+            for i in range(4, 10):
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, '東莞', '中国', 'CN', 23.04, 113.76, '2026-12-25', '2026-12-25 00:00:00')",
+                    (f"v-{i}",),
+                )
+            for i in range(10, 14):
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, 'Dongguan', 'CN', 'CN', 23.05, 113.77, '2026-12-25', '2026-12-25 00:00:00')",
+                    (f"v-{i}",),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        self.mod.invalidate_stats_cache()
+        with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            body = self.client.get("/api/zhaoye/stats").get_json()
+        self.assertEqual(body["views"], 10)
+        self.assertEqual(body["visitors"], 10)
+        self.assertEqual(body["cities"], 1)
+        self.assertEqual(len(body["locations"]), 1)
+        self.assertEqual(body["locations"][0]["location"], "东莞")
+        self.assertEqual(body["locations"][0]["visits"], 10)
+        self.assertEqual(body["locations"][0]["visitors"], 10)
+
+        # Case B: fewer than 10 visits must NOT be artificially inflated to 10.
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            db.execute("DELETE FROM visits")
+            for i in range(3):
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, 'Dongguan', 'CN', 'CN', 23.02, 113.75, '2026-12-25', '2026-12-25 00:00:00')",
+                    (f"small-{i}",),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        self.mod.invalidate_stats_cache()
+        with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            small_body = self.client.get("/api/zhaoye/stats").get_json()
+        self.assertEqual(small_body["views"], 3)
+        self.assertEqual(small_body["visitors"], 3)
+        self.assertEqual(small_body["cities"], 1)
+        self.assertEqual(small_body["locations"][0]["visits"], 3)
+
+    def test_city_count_matches_valid_normalized_map_locations(self) -> None:
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            rows = [
+                ("u1", "未知", "", "", None, None),
+                ("u2", "无坐标城市", "中国", "CN", None, None),
+                ("u3", "越界城市", "中国", "CN", 99.0, 113.0),
+                ("u4", "东莞", "中国", "CN", 23.02, 113.75),
+                ("u5", "東莞", "中国", "CN", 23.03, 113.76),
+                ("u6", "Springfield", "美国", "US", 39.78, -89.65),
+                ("u7", "Springfield", "英国", "GB", 51.74, 0.49),
+            ]
+            for vh, loc, country, code, lat, lon in rows:
+                db.execute(
+                    "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, '2026-12-25', '2026-12-25 00:00:00')",
+                    (vh, loc, country, code, lat, lon),
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        self.mod.invalidate_stats_cache()
+        with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            body = self.client.get("/api/zhaoye/stats").get_json()
+        # Only 东莞(CN), Springfield(US), Springfield(GB) have valid coords and non-unknown names.
+        self.assertEqual(body["cities"], 3)
+        self.assertEqual(len(body["locations"]), 3)
+        self.assertEqual(body["views"], 7)
+        self.assertEqual(body["visitors"], 7)
+
+    def test_stats_cache_generation_prevents_stale_overwrite(self) -> None:
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            db.execute(
+                "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                "VALUES ('a', '广州', '中国', 'CN', 23.13, 113.26, '2026-12-25', '2026-12-25 00:00:00')"
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        orig_get_db = self.mod.get_db
+
+        # Force stale query result by inserting AFTER totals query using a proxy connection.
+        class _ProxyConn:
+            def __init__(self, inner, mod, db_path):
+                self._inner = inner
+                self._mod = mod
+                self._db_path = db_path
+                self._fired = False
+
+            def execute(self, sql, params=()):
+                cur = self._inner.execute(sql, params)
+                if not self._fired and "MAX(created_at)" in sql:
+                    self._fired = True
+                    # Read row first so it sees 1 visit (stale), then simulate concurrent write + invalidation.
+                    row = cur.fetchone()
+                    other = self._mod.sqlite3.connect(self._db_path)
+                    try:
+                        other.execute(
+                            "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                            "VALUES ('b', '北京', '中国', 'CN', 39.90, 116.40, '2026-12-25', '2026-12-25 00:00:01')"
+                        )
+                        other.commit()
+                    finally:
+                        other.close()
+                    self._mod.invalidate_stats_cache()
+
+                    class _OneRow:
+                        def fetchone(self_inner):
+                            return row
+                    return _OneRow()
+                return cur
+
+        try:
+            with mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+                with mock.patch.object(
+                    self.mod,
+                    "get_db",
+                    side_effect=lambda: _ProxyConn(orig_get_db(), self.mod, self.db_path),
+                ):
+                    stale_resp = self.mod.stats_payload()
+                self.assertEqual(stale_resp["views"], 1)
+                self.assertIsNone(self.mod._stats_cache_payload)
+
+                fresh_resp = self.mod.stats_payload()
+                self.assertEqual(fresh_resp["views"], 2)
+                self.assertEqual(fresh_resp["cities"], 2)
+        finally:
+            self.mod.close_db()
+
+    def test_geo_provider_validation_strip_and_negative_cache_backoff(self) -> None:
+        # Invalid coordinates from ipwho.is must be rejected.
+        with mock.patch.object(
+            self.mod,
+            "fetch_json",
+            return_value={
+                "success": True,
+                "country": "中国",
+                "country_code": "CN",
+                "city": "  东莞  ",
+                "latitude": 95.0,
+                "longitude": 113.75,
+            },
+        ):
+            self.assertIsNone(self.mod.lookup_provider("ipwho.is", "1.1.1.1"))
+
+        with mock.patch.object(
+            self.mod,
+            "fetch_json",
+            return_value={
+                "success": True,
+                "country": "中国",
+                "country_code": "CN",
+                "city": "东莞",
+                "latitude": float("nan"),
+                "longitude": 113.75,
+            },
+        ):
+            self.assertIsNone(self.mod.lookup_provider("ipwho.is", "1.1.1.1"))
+
+        with mock.patch.object(
+            self.mod,
+            "fetch_json",
+            return_value={
+                "success": True,
+                "country": "中国",
+                "country_code": "CN",
+                "city": "  东莞  ",
+                "latitude": True,
+                "longitude": 113.75,
+            },
+        ):
+            self.assertIsNone(self.mod.lookup_provider("ipwho.is", "1.1.1.1"))
+
+        # Valid ipwho.is strips whitespace around city name.
+        with mock.patch.object(
+            self.mod,
+            "fetch_json",
+            return_value={
+                "success": True,
+                "country": "中国",
+                "country_code": "CN",
+                "city": "  東莞  ",
+                "latitude": "23.02",
+                "longitude": "113.75",
+            },
+        ):
+            resolved = self.mod.lookup_consensus("1.1.1.1")
+            self.assertEqual(resolved["location"], "东莞")
+            self.assertEqual(resolved["lat"], 23.02)
+            self.assertEqual(resolved["lon"], 113.75)
+
+        # Provider exception activates backoff for that provider.
+        def failing_fetch(url: str):
+            if "ipwho.is" in url:
+                raise TimeoutError("timed out")
+            return {
+                "country": "CN",
+                "city": "  Dongguan  ",
+                "loc": "23.02,113.75",
+            }
+
+        calls = []
+
+        def tracking_fetch(url: str):
+            calls.append(url)
+            return failing_fetch(url)
+
+        with mock.patch.object(self.mod, "fetch_json", side_effect=tracking_fetch):
+            r1 = self.mod.lookup_consensus("8.8.8.8")
+            self.assertEqual(r1["location"], "东莞")
+            r2 = self.mod.lookup_consensus("8.8.4.4")
+            self.assertEqual(r2["location"], "东莞")
+        ipwho_calls = [u for u in calls if "ipwho.is" in u]
+        self.assertEqual(len(ipwho_calls), 1)
+
+        # Visitor-level negative cache suppresses repeated external lookups.
+        with mock.patch.object(self.mod, "lookup_consensus", return_value=None) as spy_geo, \
+             mock.patch.object(self.mod, "VISIT_GAP_SECONDS", 0), \
+             mock.patch.object(self.mod, "_fetch_github_stars_once", return_value=None):
+            headers = {"Origin": "https://zhaoye.8889.hair", "X-Real-IP": "1.2.3.4"}
+            self.client.post("/api/zhaoye/visit", headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}, json={})
+            self.client.post("/api/zhaoye/visit", headers=headers, environ_base={"REMOTE_ADDR": "127.0.0.1"}, json={})
+            self.assertEqual(spy_geo.call_count, 1)
+
+    def test_ipv4_mapped_ipv6_normalization_for_proxy_and_client_ip(self) -> None:
+        os.environ["ZHAOYE_TRUSTED_PROXIES"] = "::ffff:127.0.0.1, 0:0:0:0:0:0:0:1"
+        if "app" in sys.modules:
+            del sys.modules["app"]
+        mod = importlib.import_module("app")
+        self.assertEqual(mod.TRUSTED_PROXIES, {"127.0.0.1", "::1"})
+        client = mod.app.test_client()
+        with mock.patch.object(mod, "lookup_consensus", return_value=None), \
+             mock.patch.object(mod, "_fetch_github_stars_once", return_value=None):
+            r1 = client.post(
+                "/api/zhaoye/visit",
+                headers={
+                    "Origin": "https://zhaoye.8889.hair",
+                    "X-Real-IP": "::ffff:1.1.1.1",
+                },
+                environ_base={"REMOTE_ADDR": "::ffff:127.0.0.1"},
+                json={},
+            )
+            self.assertTrue(r1.get_json()["recorded"])
+            r2 = client.post(
+                "/api/zhaoye/visit",
+                headers={
+                    "Origin": "https://zhaoye.8889.hair",
+                    "X-Real-IP": "1.1.1.1",
+                },
+                environ_base={"REMOTE_ADDR": "127.0.0.1"},
+                json={},
+            )
+            self.assertFalse(r2.get_json()["recorded"])
+
+    def test_github_stars_thread_start_failure_and_bool_rejection(self) -> None:
+        class _BoomThread:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def start(self):
+                raise RuntimeError("can't start new thread")
+
+        with mock.patch.object(self.mod.threading, "Thread", _BoomThread):
+            self.assertIsNone(self.mod.github_stars())
+        self.assertFalse(self.mod._github_stars_refreshing)
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"stargazers_count": true}'
+
+        with mock.patch.object(self.mod.urllib.request, "urlopen", return_value=_FakeResp()):
+            self.assertIsNone(self.mod._fetch_github_stars_once())
+
+    def test_init_db_migrates_city_aliases(self) -> None:
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            db.execute("UPDATE settings SET value='2' WHERE key='country_migration_version'")
+            db.execute(
+                "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                "VALUES ('m1', '東莞', '中国', 'CN', 23.02, 113.75, '2026-12-25', '2026-12-25 00:00:00')"
+            )
+            db.execute(
+                "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                "VALUES ('m2', 'Dongguan', '中国', 'CN', 23.02, 113.75, '2026-12-25', '2026-12-25 00:00:00')"
+            )
+            db.execute(
+                "INSERT INTO visits(visitor_hash, location, country, country_code, lat, lon, visit_date, created_at) "
+                "VALUES ('m3', 'Dongguan', '美国', 'US', 37.0, -122.0, '2026-12-25', '2026-12-25 00:00:00')"
+            )
+            db.execute(
+                "INSERT INTO geo_cache(visitor_hash, location, country, country_code, lat, lon, updated_at) "
+                "VALUES ('m1', '東莞', '中国', 'CN', 23.02, 113.75, 1700000000)"
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        self.mod.init_db()
+        db = self.mod.sqlite3.connect(self.db_path)
+        try:
+            locs = dict(db.execute("SELECT visitor_hash, location FROM visits").fetchall())
+            cache_loc = db.execute("SELECT location FROM geo_cache WHERE visitor_hash='m1'").fetchone()[0]
+        finally:
+            db.close()
+
+        self.assertEqual(locs["m1"], "东莞")
+        self.assertEqual(locs["m2"], "东莞")
+        self.assertEqual(locs["m3"], "Dongguan")
+        self.assertEqual(cache_loc, "东莞")
 
 
 if __name__ == "__main__":

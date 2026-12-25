@@ -32,16 +32,16 @@ float mitchell(float t) {
 }
 
 int safe_index(int index, int length) {
-    if (index < 0) return -index;
-    if (index >= length) return 2 * (length - 1) - index;
-    return index;
+    if (index < 0) index = -index;
+    if (index >= length) index = 2 * (length - 1) - index;
+    return clamp(index, 0, length - 1);
 }
 
 void base_frac(float coord, int length, out int base, out float fraction) {
     float upper = float(length - 1);
-    if (coord <= 0.0) coord = 0.0;
+    if (!(coord > 0.0)) coord = 0.0;
     if (coord >= upper) { base = length - 2; fraction = 1.0; return; }
-    base = int(floor(coord));
+    base = clamp(int(floor(coord)), 0, length - 2);
     fraction = coord - float(base);
 }
 

@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
@@ -155,10 +157,17 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
 
     // The title bar is deliberately outside the scroll container: like the
     // system Settings app it stays put while the grouped controls move.
+    // Surface + pointerInput swallows stray taps so they never fall through
+    // to the darkroom canvas mounted underneath.
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {},
+        color = Ink,
+    ) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Ink)
             .navigationBarsPadding(),
     ) {
         SettingsTopBar(
@@ -225,10 +234,16 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
                     note = "正在收集诊断信息…"
                     scope.launch {
                         val info = vm.engineDiagSnapshot()
-                        val text = withContext(Dispatchers.IO) { Diag.snapshot(context, info) }
-                        val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clip.setPrimaryClip(ClipData.newPlainText("照夜 诊断", text))
-                        note = "已复制 ${text.length} 个字符"
+                        val text = withContext(Dispatchers.IO) { Diag.clipboardSnapshot(context, info) }
+                        val copied = runCatching {
+                            val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clip.setPrimaryClip(ClipData.newPlainText("照夜 诊断", text))
+                        }
+                        note = if (copied.isSuccess) {
+                            "已复制 ${text.length} 个字符"
+                        } else {
+                            "内容过大无法写入剪贴板，请改用「导出日志文件」"
+                        }
                     }
                 }
             }
@@ -295,20 +310,20 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
                     Text(vm.benchmarkGrade, color = Amber, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 }
                 KeyValue("测试算法", "照夜 R4")
-                val fullMs = vm.benchmarkFullMs ?: 1
-                val reprintMs = vm.benchmarkReprintMs ?: 1
+                val fullMs = (vm.benchmarkFullMs ?: 1).coerceAtLeast(1)
+                val reprintMs = (vm.benchmarkReprintMs ?: 1).coerceAtLeast(1)
                 KeyValue(
                     "实时预览",
-                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / fullMs, fullMs),
+                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / fullMs, vm.benchmarkFullMs ?: 0),
                 )
                 KeyValue(
                     "滤镜重印",
-                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / reprintMs, reprintMs),
+                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / reprintMs, vm.benchmarkReprintMs ?: 0),
                 )
-                val edgeMs = vm.benchmarkEdgeMs ?: 1
+                val edgeMs = (vm.benchmarkEdgeMs ?: 1).coerceAtLeast(1)
                 KeyValue(
                     "片边冲印",
-                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / edgeMs, edgeMs),
+                    String.format(java.util.Locale.US, "%.1f fps / %d ms", 1000f / edgeMs, vm.benchmarkEdgeMs ?: 0),
                 )
                 KeyValue("1600px 收尾", "${vm.benchmarkFinalMs ?: 0} ms")
                 KeyValue("Vulkan 缓冲", "${vm.benchmarkBufferMb ?: 0} MB")
@@ -500,6 +515,7 @@ fun SettingsScreen(vm: DarkroomViewModel = viewModel(), onBack: () -> Unit) {
         }
     }
 }
+    }
 }
 
 @Composable

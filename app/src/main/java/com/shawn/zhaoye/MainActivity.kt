@@ -123,33 +123,33 @@ class MainActivity : ComponentActivity() {
                         SplashScreen(onDone = { splash = false })
                         return@Crossfade
                     }
-                    // Two screens, no navigation library: the settings page is a
-                    // leaf and back is the only transition it needs.
+                    // Two screens, no navigation library: keep DarkroomScreenV2
+                    // composed underneath so returning from Settings preserves
+                    // the active dock tab and comparison state.
                     var settings by rememberSaveable { mutableStateOf(false) }
-                if (settings) {
-                    // Without this the system back button leaves the app from
-                    // the settings page instead of returning to the darkroom.
-                    BackHandler { settings = false }
-                    SettingsScreen(vm = vm, onBack = { settings = false })
-                } else {
-                    DarkroomScreenV2(
-                        vm = vm,
-                        debugImage = intent?.getStringExtra("image") ?: intent?.dataString,
-                        debugExportLongEdge = if (intent?.hasExtra("exportLongEdge") == true) {
-                            intent.getIntExtra("exportLongEdge", Int.MIN_VALUE)
-                        } else {
-                            null
-                        },
-                        debugExport = intent?.getBooleanExtra("export", false) == true,
-                        debugOverscan = if (intent?.hasExtra("overscan") == true) {
-                            intent.getBooleanExtra("overscan", false)
-                        } else {
-                            null
-                        },
-                        debugForceTiled = intent?.getBooleanExtra("forceTiled", false) == true,
-                        onSettings = { settings = true },
-                    )
-                }
+                    Box(Modifier.fillMaxSize()) {
+                        DarkroomScreenV2(
+                            vm = vm,
+                            debugImage = intent?.getStringExtra("image") ?: intent?.dataString,
+                            debugExportLongEdge = if (intent?.hasExtra("exportLongEdge") == true) {
+                                intent.getIntExtra("exportLongEdge", Int.MIN_VALUE)
+                            } else {
+                                null
+                            },
+                            debugExport = intent?.getBooleanExtra("export", false) == true,
+                            debugOverscan = if (intent?.hasExtra("overscan") == true) {
+                                intent.getBooleanExtra("overscan", false)
+                            } else {
+                                null
+                            },
+                            debugForceTiled = intent?.getBooleanExtra("forceTiled", false) == true,
+                            onSettings = { settings = true },
+                        )
+                        if (settings) {
+                            BackHandler { settings = false }
+                            SettingsScreen(vm = vm, onBack = { settings = false })
+                        }
+                    }
                     }
                 vm.updateInfo?.let { update ->
                     UpdatePrompt(
@@ -609,19 +609,19 @@ private fun Header(
 }
 
 @Composable
-internal fun StockRow(vm: DarkroomViewModel, onFilm: () -> Unit, onPaper: () -> Unit) {
+internal fun StockRow(vm: DarkroomViewModel, onFilm: () -> Unit, onPaper: () -> Unit, enabled: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        StockChip("胶片", vm.film.name, Modifier.weight(1f), onFilm)
-        if (!vm.film.positive) StockChip("相纸", vm.paper.name, Modifier.weight(1f), onPaper)
+        StockChip("胶片", vm.film.name, Modifier.weight(1f), onFilm.takeIf { enabled })
+        if (!vm.film.positive) StockChip("相纸", vm.paper.name, Modifier.weight(1f), onPaper.takeIf { enabled })
         else StockChip("相纸", "反转片只扫描", Modifier.weight(1f), null)
     }
 }
 
 @Composable
-internal fun EdgeRow(vm: DarkroomViewModel) {
+internal fun EdgeRow(vm: DarkroomViewModel, enabled: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -633,6 +633,7 @@ internal fun EdgeRow(vm: DarkroomViewModel) {
                 else FORMATS.firstOrNull { it.first == vm.filmFormat }?.second ?: vm.filmFormat
             } else "关",
             on = vm.overscanOn,
+            enabled = enabled,
             modifier = Modifier.weight(1f),
             onClick = { vm.toggleOverscan() },
         )
@@ -640,6 +641,7 @@ internal fun EdgeRow(vm: DarkroomViewModel) {
             label = "日期后背",
             value = if (vm.dateOn) vm.dateText else "关",
             on = vm.dateOn,
+            enabled = enabled,
             modifier = Modifier.weight(1f),
             onClick = { vm.toggleDate() },
         )
@@ -647,14 +649,21 @@ internal fun EdgeRow(vm: DarkroomViewModel) {
 }
 
 @Composable
-private fun ToggleChip(label: String, value: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ToggleChip(
+    label: String,
+    value: String,
+    on: Boolean,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val haptics = rememberZhaoyeHaptics()
     Row(
         modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (on) Color(0xFF2A2118) else Panel)
             .border(1.dp, if (on) Amber else Color(0xFF2A241E), RoundedCornerShape(10.dp))
-            .clickable {
+            .clickable(enabled = enabled) {
                 haptics.perform(HapticCue.Selection)
                 onClick()
             }
@@ -662,15 +671,21 @@ private fun ToggleChip(label: String, value: String, on: Boolean, modifier: Modi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(label, color = if (on) Amber else Faint, fontSize = 9.sp)
-            Text(value, color = if (on) Bone else Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, color = if (!enabled) Color(0xFF5D554D) else if (on) Amber else Faint, fontSize = 9.sp)
+            Text(value, color = if (!enabled) Color(0xFF5D554D) else if (on) Bone else Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 /** A one-of-N row that scrolls sideways, for values a slider cannot hold. */
 @Composable
-internal fun ChoiceRow(label: String, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+internal fun ChoiceRow(
+    label: String,
+    options: List<Pair<String, String>>,
+    selected: String,
+    enabled: Boolean = true,
+    onPick: (String) -> Unit,
+) {
     val haptics = rememberZhaoyeHaptics()
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Text(label, color = Faint, fontSize = 11.sp)
@@ -684,12 +699,12 @@ internal fun ChoiceRow(label: String, options: List<Pair<String, String>>, selec
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (on) Amber else Panel)
-                        .clickable {
+                        .clickable(enabled = enabled) {
                             if (!on) haptics.perform(HapticCue.Selection)
                             onPick(id)
                         }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) { Text(name, color = if (on) Ink else Bone, fontSize = 11.sp) }
+                ) { Text(name, color = if (!enabled) Color(0xFF5D554D) else if (on) Ink else Bone, fontSize = 11.sp) }
             }
         }
     }
@@ -855,6 +870,7 @@ internal fun DateRow(
     fromPhoto: Boolean,
     millis: Long,
     shootAvailable: Boolean,
+    enabled: Boolean = true,
     onPick: (Long) -> Unit,
     onUsePhoto: () -> Unit,
 ) {
@@ -869,27 +885,31 @@ internal fun DateRow(
                 Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(Amber)
-                    .clickable { picking = true }
+                    .clickable(enabled = enabled) { picking = true }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) { Text("$dateText · 改", color = Ink, fontSize = 11.sp) }
+            ) { Text("$dateText · 改", color = if (enabled) Ink else Color(0xFF5D554D), fontSize = 11.sp) }
             if (shootAvailable && !fromPhoto) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(Panel)
-                        .clickable { onUsePhoto() }
+                        .clickable(enabled = enabled) { onUsePhoto() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) { Text("用照片日期", color = Bone, fontSize = 11.sp) }
+                ) { Text("用照片日期", color = if (enabled) Bone else Color(0xFF5D554D), fontSize = 11.sp) }
             }
         }
     }
     if (picking) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = millis)
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = DarkroomViewModel.localToUtcDateMillis(millis),
+        )
         DatePickerDialog(
             onDismissRequest = { picking = false },
             confirmButton = {
                 TextButton(onClick = {
-                    state.selectedDateMillis?.let(onPick)
+                    state.selectedDateMillis?.let { utc ->
+                        onPick(DarkroomViewModel.utcDateToLocalMillis(utc))
+                    }
                     picking = false
                 }) { Text("确定") }
             },

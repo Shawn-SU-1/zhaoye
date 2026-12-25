@@ -92,6 +92,9 @@ guideLightbox?.addEventListener("click", (event) => {
 guideLightbox?.addEventListener("pointerdown", (event) => {
   guideTouchX = event.clientX;
 });
+guideLightbox?.addEventListener("pointercancel", () => {
+  guideTouchX = null;
+});
 guideLightbox?.addEventListener("pointerup", (event) => {
   if (guideTouchX == null) return;
   const distance = event.clientX - guideTouchX;
@@ -100,10 +103,21 @@ guideLightbox?.addEventListener("pointerup", (event) => {
   showGuideShot(guideShotIndex + (distance < 0 ? 1 : -1));
 });
 document.addEventListener("keydown", (event) => {
-  if (guideLightbox.hidden) return;
-  if (event.key === "Escape") closeGuideShot();
-  if (event.key === "ArrowLeft") showGuideShot(guideShotIndex - 1);
-  if (event.key === "ArrowRight") showGuideShot(guideShotIndex + 1);
+  if (guideLightbox && !guideLightbox.hidden) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeGuideShot();
+      return;
+    }
+    if (event.key === "ArrowLeft") showGuideShot(guideShotIndex - 1);
+    if (event.key === "ArrowRight") showGuideShot(guideShotIndex + 1);
+    return;
+  }
+  if (event.key === "Escape" && guideLangMenu && !guideLangMenu.hidden) {
+    event.preventDefault();
+    setGuideLangMenuOpen(false);
+    guideLangToggle?.focus();
+  }
 });
 
 const guideTocLinks = [...document.querySelectorAll(".guide-toc a[href^='#']")];
@@ -155,21 +169,25 @@ const GUIDE_EN = {
   g_qs_title: "Four steps to your first print",
   g_qs_sub: "Originals are read-only. Every adjustment and film edge applies only to the exported print.",
   g_s1_aria: "Enlarge: Open a photo or RAW",
+  g_s1_alt: "Zhaoye empty state and buttons to pick from gallery or open RAW",
   g_s1_t1: "Import from Gallery",
   g_s1_t2: "Or pick a RAW file",
   g_s1_title: "<b>01</b> Open Photo or RAW",
   g_s1_desc: "Tap Open to choose a JPEG/HEIF from your gallery, or browse files for camera RAW.",
   g_s2_aria: "Enlarge: Pick film stock & paper",
+  g_s2_alt: "Zhaoye film stock and print paper selection interface",
   g_s2_t1: "Switch to Film",
   g_s2_t2: "Choose stock & paper",
   g_s2_title: "<b>02</b> Pick Film & Paper",
   g_s2_desc: "Select film stock and paper in the Film tab. Paired paper and edge markings update automatically.",
   g_s3_aria: "Enlarge: Configure gate & film edge",
+  g_s3_alt: "Zhaoye format and film gate settings interface",
   g_s3_t1: "Switch to Edge",
   g_s3_t2: "Pick format & gate",
   g_s3_title: "<b>03</b> Frame & Film Edge",
   g_s3_desc: "Choose format, film gate, and sprockets. Preview updates live while edge text and dates stay crisp on top.",
   g_s4_aria: "Enlarge: Refine texture & export",
+  g_s4_alt: "Zhaoye grain and halation sliders interface",
   g_s4_t1: "Switch to Texture",
   g_s4_t2: "Adjust grain",
   g_s4_t3: "Adjust halation",
@@ -177,6 +195,7 @@ const GUIDE_EN = {
   g_s4_desc: "Fine-tune exposure, grain, and halation in Light & Texture, then choose an export size to save.",
   g_h_diff: "How is a film darkroom different from ordinary filters?",
   g_p_diff: "Ordinary filters tweak colors on a finished RGB image. Zhaoye takes linear spectral input from RAW, models emulsion layers and negative development, then prints through paper response curves. Exposure, stock, and paper interact across highlights, shadows, grain, and color rather than relying on a single LUT.",
+  g_fig_alt: "Emerald lake in Jiuzhaigou developed with Zhaoye",
   g_fig_cap: "Jiuzhaigou sample developed with Zhaoye",
   g_h_fmt: "Which photo formats are supported?",
   g_p_fmt1: "Zhaoye supports JPEG, PNG, HEIF, and camera RAW files decoded by LibRaw—including Sony ARW, Nikon NEF, Canon CR2/CR3, DNG, Fujifilm RAF, Olympus ORF, and Panasonic RW2. RAWs can be exported at full source dimensions, and standard photos share the exact same film & paper pipeline.",
@@ -235,21 +254,25 @@ const GUIDE_JA = {
   g_qs_title: "4 ステップで始める最初のプリント",
   g_qs_sub: "元写真は読み取り専用。すべての調整とエッジは書き出し画像のみに反映され、元ファイルを上書きしません。",
   g_s1_aria: "拡大表示：写真または RAW を開く",
+  g_s1_alt: "照夜の初期画面とギャラリー選択・RAW 読み込みボタン",
   g_s1_t1: "ギャラリーから選択",
   g_s1_t2: "RAW も読み込み可能",
   g_s1_title: "<b>01</b> 写真または RAW を開く",
   g_s1_desc: "「開く」からギャラリーの JPEG/HEIF を選ぶか、ファイル選択でカメラ RAW を読み込みます。",
   g_s2_aria: "拡大表示：フィルムと印画紙を選ぶ",
+  g_s2_alt: "照夜のフィルム銘柄と印画紙選択画面",
   g_s2_t1: "フィルムへ切替",
   g_s2_t2: "フィルムと印画紙を選択",
   g_s2_title: "<b>02</b> フィルムと印画紙を選ぶ",
   g_s2_desc: "「フィルム」タブで銘柄と印画紙を選択。フィルム変更に合わせて推奨印画紙とエッジ印字も自動同期します。",
   g_s3_aria: "拡大表示：フォーマットとエッジ設定",
+  g_s3_alt: "照夜のフォーマットとフィルムゲート設定画面",
   g_s3_t1: "エッジへ切替",
   g_s3_t2: "画角とゲートを選択",
   g_s3_title: "<b>03</b> ゲートとエッジを設定",
   g_s3_desc: "フォーマット・フィルムゲート・パーフォレーションを選択。プレビューに即時反映され、印字と日付は常に前面に保たれます。",
   g_s4_aria: "拡大表示：質感調整と書き出し",
+  g_s4_alt: "照夜の粒状とハレーション調整画面",
   g_s4_t1: "質感へ切替",
   g_s4_t2: "粒状を調整",
   g_s4_t3: "ハレーションを調整",
@@ -257,6 +280,7 @@ const GUIDE_JA = {
   g_s4_desc: "「光影」「質感」で露出・粒状・ハレーションを微調整し、解像度を選んでギャラリーへ保存します。",
   g_h_diff: "暗室現像と一般的なフィルターの違いは？",
   g_p_diff: "一般的なフィルターは完成済み RGB 画像の色味を直接変えます。照夜は RAW から線形分光入力を受け取り、乳剤応答・ネガ現像を経て印画紙カーブで最終像を結びます。露出・銘柄・印画紙がハイライト・シャドウ・粒状・色再現に相互影響します。",
+  g_fig_alt: "照夜アプリで現像した九寨溝のエメラルド色の湖",
   g_fig_cap: "照夜アプリで現像した九寨溝の作例",
   g_h_fmt: "対応している写真形式は？",
   g_p_fmt1: "JPEG・PNG・HEIF に加え、LibRaw が対応する各社カメラ RAW（Sony ARW、Nikon NEF、Canon CR2/CR3、DNG、Fujifilm RAF、Olympus ORF、Panasonic RW2 など）を扱えます。RAW は元画像サイズでローカル現像でき、通常写真も同じフィルム・印画紙パイプラインを通せます。",
@@ -312,25 +336,32 @@ const guideZhDefaults = {
   title: document.title,
   text: new Map(),
   html: new Map(),
+  alt: new Map(),
   aria: new Map(),
 };
 document.querySelectorAll("[data-i18n]").forEach((el) => guideZhDefaults.text.set(el, el.textContent));
 document.querySelectorAll("[data-i18n-html]").forEach((el) => guideZhDefaults.html.set(el, el.innerHTML));
+document.querySelectorAll("[data-i18n-alt]").forEach((el) => guideZhDefaults.alt.set(el, el.getAttribute("alt") || ""));
 document.querySelectorAll("[data-i18n-aria]").forEach((el) => guideZhDefaults.aria.set(el, el.getAttribute("aria-label") || ""));
 
 function readGuideLang() {
   const param = new URLSearchParams(window.location.search).get("lang");
-  if (param === "en" || param === "zh" || param === "ja") return param;
+  if (param === "en" || param === "zh" || param === "ja") {
+    return { lang: param, fromUrl: true };
+  }
   try {
     const stored = localStorage.getItem("zhaoye_lang");
-    if (stored === "en" || stored === "zh" || stored === "ja") return stored;
+    if (stored === "en" || stored === "zh" || stored === "ja") {
+      return { lang: stored, fromUrl: false };
+    }
   } catch {
     // Ignore storage errors.
   }
-  return "zh";
+  return { lang: "zh", fromUrl: false };
 }
 
-let guideLang = readGuideLang();
+const initialGuideLang = readGuideLang();
+let guideLang = initialGuideLang.lang;
 
 function setGuideLangMenuOpen(open) {
   if (!guideLangMenu || !guideLangToggle) return;
@@ -338,7 +369,19 @@ function setGuideLangMenuOpen(open) {
   guideLangToggle.setAttribute("aria-expanded", String(open));
 }
 
-function applyGuideLanguage(lang, persist = true) {
+function syncGuideLangUrlParam(lang) {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("lang")) {
+      url.searchParams.set("lang", lang);
+      window.history.replaceState(null, "", url.toString());
+    }
+  } catch {
+    // Ignore history errors in restricted contexts.
+  }
+}
+
+function applyGuideLanguage(lang, persist = true, syncUrl = false) {
   guideLang = lang === "en" || lang === "ja" ? lang : "zh";
   const dict = GUIDE_DICTS[guideLang] || null;
   document.documentElement.lang = guideLang === "en" ? "en" : guideLang === "ja" ? "ja" : "zh-CN";
@@ -350,6 +393,10 @@ function applyGuideLanguage(lang, persist = true) {
   guideZhDefaults.html.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-html");
     el.innerHTML = dict && dict[key] !== undefined ? dict[key] : zhVal;
+  });
+  guideZhDefaults.alt.forEach((zhVal, el) => {
+    const key = el.getAttribute("data-i18n-alt");
+    el.setAttribute("alt", dict && dict[key] !== undefined ? dict[key] : zhVal);
   });
   guideZhDefaults.aria.forEach((zhVal, el) => {
     const key = el.getAttribute("data-i18n-aria");
@@ -366,6 +413,7 @@ function applyGuideLanguage(lang, persist = true) {
       // Ignore storage errors.
     }
   }
+  if (syncUrl) syncGuideLangUrlParam(guideLang);
   if (guideLightbox && !guideLightbox.hidden && guideShots[guideShotIndex]) {
     guideLightboxName.textContent = guideShotTitle(guideShots[guideShotIndex]);
   }
@@ -377,7 +425,7 @@ guideLangToggle?.addEventListener("click", (event) => {
 });
 guideLangOptions.forEach((btn) => {
   btn.addEventListener("click", () => {
-    applyGuideLanguage(btn.dataset.langOption || "zh");
+    applyGuideLanguage(btn.dataset.langOption || "zh", true, true);
     setGuideLangMenuOpen(false);
   });
 });
@@ -386,11 +434,5 @@ document.addEventListener("click", (event) => {
     setGuideLangMenuOpen(false);
   }
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && guideLangMenu && !guideLangMenu.hidden) {
-    setGuideLangMenuOpen(false);
-    guideLangToggle?.focus();
-  }
-});
 
-applyGuideLanguage(guideLang, false);
+applyGuideLanguage(guideLang, initialGuideLang.fromUrl, false);

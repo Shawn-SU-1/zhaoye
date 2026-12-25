@@ -120,7 +120,12 @@ struct Progress {
     bool done = false;
     bool detailed = false;
     bool is_cancelled() const {
-        return cancelled || (cancel_flag && cancel_flag->load(std::memory_order_relaxed));
+        if (cancel_flag) return cancel_flag->load(std::memory_order_relaxed);
+        if (lock) {
+            std::lock_guard<std::mutex> lk(*lock);
+            return cancelled;
+        }
+        return cancelled;
     }
     std::unordered_map<std::string, double> node_ms;
     // The EV the auto-exposure node applied to this render's negative;

@@ -74,14 +74,18 @@ void sample_axis(uint o, uint in_len, uint out_len, out uint i0, out uint i1, ou
 void main() {
     uint i = spk_global_index();
     uint SH = meta[0], SW = meta[1], OH = meta[2], OW = meta[3];
-    if (i >= OH * OW) return;
-    uint oy = i / OW, ox = i % OW;
+    uint oy0 = meta[4], ry0 = meta[5], band_SH = meta[6], band_OH = meta[7];
+    if (i >= band_OH * OW) return;
+    uint oy_local = i / OW, ox = i % OW;
+    uint oy = oy0 + oy_local;
     uint ya, yb, xa, xb; float ty, tx;
     sample_axis(oy, SH, OH, ya, yb, ty);
     sample_axis(ox, SW, OW, xa, xb, tx);
+    uint ya_local = ya > ry0 ? min(ya - ry0, band_SH - 1u) : 0u;
+    uint yb_local = yb > ry0 ? min(yb - ry0, band_SH - 1u) : 0u;
     for (uint c = 0u; c < 3u; ++c) {
-        float a = img[3u * (ya * SW + xa) + c], b = img[3u * (ya * SW + xb) + c];
-        float d = img[3u * (yb * SW + xa) + c], e = img[3u * (yb * SW + xb) + c];
+        float a = img[3u * (ya_local * SW + xa) + c], b = img[3u * (ya_local * SW + xb) + c];
+        float d = img[3u * (yb_local * SW + xa) + c], e = img[3u * (yb_local * SW + xb) + c];
         precise float top = a + tx * (b - a);
         precise float bot = d + tx * (e - d);
         precise float v = top + ty * (bot - top);

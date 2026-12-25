@@ -7,7 +7,7 @@
 
 [简体中文](README.md) · [日本語](README.ja.md) · **English**
 
-> **Download Zhaoye 0.2.6.1**
+> **Download Zhaoye 0.2.6.5**
 >
 > [GitHub Release](https://github.com/Shawn-SU-1/zhaoye/releases/latest) ·
 > [Official website](https://zhaoye.8889.hair/) ·
@@ -15,7 +15,7 @@
 > [Baidu Netdisk (code h1ec)](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
 >
 > Requires a real arm64 device running Android 8.0+ with Vulkan 1.1. The GitHub
-> release is the official `0.2.6.1` package. The Lanzou mirror is available for
+> release is the official `0.2.6.5` package. The Lanzou mirror is available for
 > mainland China. The app also checks for updates at launch without blocking edits.
 
 An Android darkroom that runs the same C++20 spectral print engine on a phone
@@ -142,7 +142,7 @@ run the Vulkan pipeline; a real device with Vulkan 1.1 is required.
 
 ## Install
 
-Download `Zhaoye-0.2.6.1-arm64-v8a.apk` from
+Download `Zhaoye-0.2.6.5-arm64-v8a.apk` from
 [Releases](https://github.com/Shawn-SU-1/zhaoye/releases/latest), or use the
 [Lanzou mirror](https://wwbjy.lanzouv.com/b0hebl34b) (password `23nt`) or
 [Baidu Netdisk mirror](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
@@ -153,8 +153,8 @@ Release certificate SHA-256:
 `c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65`
 
 ```bash
-sha256sum Zhaoye-0.2.6.1-arm64-v8a.apk
-# f3322609fec8383190501bb2b1e933b909bc4241cb20413d5c619461bce63b7c
+sha256sum Zhaoye-0.2.6.5-arm64-v8a.apk
+# 91e6bd17f52c9e4483b4a64303f1339956515d9a7f0b09e410fb1e32baf3c609
 ```
 
 Uninstall an older local debug build before installing a release build; the
@@ -172,10 +172,11 @@ Vulkan command batching and persistent pipeline cache:
 - 42 MP Sony ARW 6400 px export with film edge: **24.3 s** (`6400×4240`)
 - 42 MP portrait ARW source-size tiled export with film edge: **33.6 s** (`5822×8784`, 51.1 MP)
 
-Xiaomi 15 Ultra (`xuanyuan`, Snapdragon 8 Elite / Adreno 830, Android 17) with v0.2.6.1:
+Xiaomi 15 Ultra (`xuanyuan`, Snapdragon 8 Elite / Adreno 830, Android 17) with v0.2.6.1–v0.2.6.5:
 
 - 800 px full spectral render (warm): **24.9 ms** (cached reprint **7.2 ms**; 35mm edge **39.9 ms**)
 - 1600 px full preview (warm): **107.7 ms** (cached reprint **26.6 ms**; 35mm edge **173.8 ms**)
+- 42 MP Sony ARW 6400 px tiled export with film edge (v0.2.6.5): **14.8 s** (`6400×5914`, 6.5 MB); full source-size + film edge: **16.2 s** (`8333×7695`, 64.1 MP)
 
 The rendering cost depends heavily on the GPU driver; run the built-in benchmark
 in App Settings to calibrate interactive preview on your device.

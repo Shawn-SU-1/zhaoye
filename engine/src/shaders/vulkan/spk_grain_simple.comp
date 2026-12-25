@@ -17,11 +17,15 @@ void main() {
     uint i = spk_global_index();
     uint n = meta[0], nsub = meta[1], seed = meta[2];
     if (i >= n) return;
+    uint band_w = meta[3], tile_x0 = meta[4], tile_y0 = meta[5], full_w = meta[6];
+    uint rng_i = (band_w > 0u && full_w > 0u)
+        ? (i / band_w + tile_y0) * full_w + (i % band_w + tile_x0)
+        : i;
     for (uint ch = 0u; ch < 3u; ++ch) {
         precise float d = cmy[3u * i + ch] + lp[4u * ch];
         precise float acc = 0.0;
         for (uint sl = 0u; sl < nsub; ++sl) {
-            Rng rng = rng_init(i, streams[ch] + sl * 10u, seed);
+            Rng rng = rng_init(rng_i, streams[ch] + sl * 10u, seed);
             acc += layer_draw(rng, d, lp[4u * ch + 1u], lp[4u * ch + 2u], lp[4u * ch + 3u]);
         }
         dst[3u * i + ch] = acc;

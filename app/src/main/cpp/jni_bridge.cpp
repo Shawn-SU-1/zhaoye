@@ -5,6 +5,7 @@
 // JNI boundary, and keeps the two handles (engine, session) that Kotlin owns.
 
 #include <jni.h>
+#include <android/bitmap.h>
 #include <android/log.h>
 
 #include <libraw/libraw.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <new>
 #include <string>
@@ -36,9 +38,93 @@ std::string to_string(JNIEnv* env, jstring value) {
     return out;
 }
 
-jstring to_jstring(JNIEnv* env, const std::string& value) {
-    return env->NewStringUTF(value.c_str());
+// Decodes UTF-8 strictly into UTF-16 (with surrogate pairs for > U+FFFF and
+// '?' for invalid/overlong/surrogate byte sequences) so env->NewString never
+// triggers CheckJNI Modified-UTF-8 aborts on emoji or supplementary CJK text.
+std::u16string utf8_to_utf16_strict(const std::string& input) {
+    std::u16string out;
+    out.reserve(input.size());
+    auto append_cp = [&](uint32_t cp) {
+        if (cp <= 0xFFFFu) {
+            out.push_back(static_cast<char16_t>(cp));
+        } else {
+            cp -= 0x10000u;
+            out.push_back(static_cast<char16_t>(0xD800u + (cp >> 10)));
+            out.push_back(static_cast<char16_t>(0xDC00u + (cp & 0x3FFu)));
+        }
+    };
+    size_t i = 0;
+    const size_t n = input.size();
+    while (i < n) {
+        const uint8_t c0 = static_cast<uint8_t>(input[i]);
+        if (c0 < 0x80u) {
+            out.push_back(static_cast<char16_t>(c0));
+            ++i;
+        } else if (c0 >= 0xC2u && c0 <= 0xDFu && i + 1 < n) {
+            const uint8_t c1 = static_cast<uint8_t>(input[i + 1]);
+            if ((c1 & 0xC0u) == 0x80u) {
+                const uint32_t cp = ((uint32_t(c0 & 0x1Fu)) << 6) | uint32_t(c1 & 0x3Fu);
+                append_cp(cp);
+                i += 2;
+            } else {
+                out.push_back(u'?');
+                ++i;
+            }
+        } else if (c0 >= 0xE0u && c0 <= 0xEFu && i + 2 < n) {
+            const uint8_t c1 = static_cast<uint8_t>(input[i + 1]);
+            const uint8_t c2 = static_cast<uint8_t>(input[i + 2]);
+            const bool valid_b1 =
+                (c0 == 0xE0u) ? (c1 >= 0xA0u && c1 <= 0xBFu)
+                              : (c0 == 0xEDu ? (c1 >= 0x80u && c1 <= 0x9Fu)
+                                             : ((c1 & 0xC0u) == 0x80u));
+            if (valid_b1 && (c2 & 0xC0u) == 0x80u) {
+                const uint32_t cp = ((uint32_t(c0 & 0x0Fu)) << 12) |
+                                    ((uint32_t(c1 & 0x3Fu)) << 6) |
+                                    uint32_t(c2 & 0x3Fu);
+                append_cp(cp);
+                i += 3;
+            } else {
+                out.push_back(u'?');
+                ++i;
+            }
+        } else if (c0 >= 0xF0u && c0 <= 0xF4u && i + 3 < n) {
+            const uint8_t c1 = static_cast<uint8_t>(input[i + 1]);
+            const uint8_t c2 = static_cast<uint8_t>(input[i + 2]);
+            const uint8_t c3 = static_cast<uint8_t>(input[i + 3]);
+            const bool valid_b1 =
+                (c0 == 0xF0u) ? (c1 >= 0x90u && c1 <= 0xBFu)
+                              : (c0 == 0xF4u ? (c1 >= 0x80u && c1 <= 0x8Fu)
+                                             : ((c1 & 0xC0u) == 0x80u));
+            if (valid_b1 && (c2 & 0xC0u) == 0x80u && (c3 & 0xC0u) == 0x80u) {
+                const uint32_t cp = ((uint32_t(c0 & 0x07u)) << 18) |
+                                    ((uint32_t(c1 & 0x3Fu)) << 12) |
+                                    ((uint32_t(c2 & 0x3Fu)) << 6) |
+                                    uint32_t(c3 & 0x3Fu);
+                append_cp(cp);
+                i += 4;
+            } else {
+                out.push_back(u'?');
+                ++i;
+            }
+        } else {
+            out.push_back(u'?');
+            ++i;
+        }
+    }
+    return out;
 }
+
+jstring to_jstring(JNIEnv* env, const std::string& value) {
+    const std::u16string u16 = utf8_to_utf16_strict(value);
+    return env->NewString(reinterpret_cast<const jchar*>(u16.data()),
+                          static_cast<jsize>(u16.size()));
+}
+
+// Tracks whether the most recent nativeRender failure on the calling thread
+// was caused by an out-of-memory condition so Kotlin can report ZY-EXP-002.
+thread_local bool g_last_render_oom = false;
+// Tracks JNI-level errors (e.g. nativeOpenBitmap bad_alloc) before spk_open runs.
+thread_local std::string g_last_jni_error;
 
 // Owns a session plus the engine pointer it belongs to, so a session can never
 // outlive the engine that made it.
@@ -130,7 +216,7 @@ void load_fonts(const std::string& dir) {
 
 void set_info(JNIEnv* env, jobjectArray info, const std::string& text) {
     if (!info || env->GetArrayLength(info) < 1) return;
-    jstring value = env->NewStringUTF(text.c_str());
+    jstring value = to_jstring(env, text);
     env->SetObjectArrayElement(info, 0, value);
     env->DeleteLocalRef(value);
 }
@@ -157,6 +243,9 @@ Java_com_shawn_zhaoye_Engine_nativeDestroy(JNIEnv*, jclass, jlong handle) {
 
 JNIEXPORT jstring JNICALL
 Java_com_shawn_zhaoye_Engine_nativeLastError(JNIEnv* env, jclass, jlong handle) {
+    if (!g_last_jni_error.empty()) {
+        return to_jstring(env, g_last_jni_error);
+    }
     auto* engine = reinterpret_cast<spk_engine*>(handle);
     const char* message = spk_last_error(engine);
     return to_jstring(env, message ? message : "");
@@ -189,6 +278,7 @@ JNIEXPORT jlong JNICALL
 Java_com_shawn_zhaoye_Engine_nativeOpen(JNIEnv* env, jclass, jlong handle,
                                            jfloatArray pixels, jint width, jint height,
                                            jstring delta_json) {
+    g_last_jni_error.clear();
     auto* engine = reinterpret_cast<spk_engine*>(handle);
     if (!engine || !pixels || width <= 0 || height <= 0) return 0;
 
@@ -228,6 +318,7 @@ Java_com_shawn_zhaoye_Engine_nativeOpen(JNIEnv* env, jclass, jlong handle,
 JNIEXPORT jstring JNICALL
 Java_com_shawn_zhaoye_Engine_nativeSetParams(JNIEnv* env, jclass, jlong handle,
                                                  jstring delta_json) {
+    g_last_jni_error.clear();
     auto* h = reinterpret_cast<SessionHandle*>(handle);
     if (!h) return to_jstring(env, "{}");
     const std::string delta = to_string(env, delta_json);
@@ -286,11 +377,110 @@ Java_com_shawn_zhaoye_Engine_nativeOverscanGeometry(JNIEnv* env, jclass, jlong h
     return to_jstring(env, out);
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_shawn_zhaoye_Engine_nativeOpenBitmap(JNIEnv* env, jclass, jlong handle,
+                                              jobject bitmap, jstring delta_json) {
+    g_last_jni_error.clear();
+    auto* engine = reinterpret_cast<spk_engine*>(handle);
+    if (!engine || !bitmap) return 0;
+
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
+        g_last_jni_error = "AndroidBitmap_getInfo failed";
+        LOGE("nativeOpenBitmap: AndroidBitmap_getInfo failed");
+        return 0;
+    }
+    if (info.width == 0 || info.height == 0 || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
+        g_last_jni_error = "unsupported bitmap format";
+        LOGE("nativeOpenBitmap: unsupported bitmap format=%d size=%ux%u",
+             int(info.format), unsigned(info.width), unsigned(info.height));
+        return 0;
+    }
+
+    const uint64_t required = static_cast<uint64_t>(info.width) * static_cast<uint64_t>(info.height) * 3u;
+    if (required == 0 || required > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
+        g_last_jni_error = "invalid bitmap dimensions";
+        LOGE("nativeOpenBitmap: invalid size %ux%u", unsigned(info.width), unsigned(info.height));
+        return 0;
+    }
+
+    std::vector<float> buffer;
+    try {
+        buffer.resize(static_cast<size_t>(required));
+    } catch (const std::bad_alloc&) {
+        g_last_jni_error = "无法分配图片内存（out of memory）";
+        LOGE("nativeOpenBitmap: out of memory for %ux%u", unsigned(info.width), unsigned(info.height));
+        return 0;
+    }
+
+    void* locked = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &locked) != ANDROID_BITMAP_RESULT_SUCCESS || !locked) {
+        g_last_jni_error = "AndroidBitmap_lockPixels failed";
+        LOGE("nativeOpenBitmap: AndroidBitmap_lockPixels failed");
+        return 0;
+    }
+
+    constexpr float kInv255 = 1.0f / 255.0f;
+    const bool premul = (info.flags & ANDROID_BITMAP_FLAGS_ALPHA_MASK) == ANDROID_BITMAP_FLAGS_ALPHA_PREMUL;
+    const auto* base = static_cast<const uint8_t*>(locked);
+    for (uint32_t y = 0; y < info.height; ++y) {
+        const uint8_t* src = base + static_cast<size_t>(y) * info.stride;
+        float* dst = buffer.data() + static_cast<size_t>(y) * info.width * 3u;
+        for (uint32_t x = 0; x < info.width; ++x) {
+            const uint8_t r = src[x * 4u + 0u];
+            const uint8_t g = src[x * 4u + 1u];
+            const uint8_t b = src[x * 4u + 2u];
+            const uint8_t a = src[x * 4u + 3u];
+            if (!premul || a == 255u) {
+                dst[x * 3u + 0u] = static_cast<float>(r) * kInv255;
+                dst[x * 3u + 1u] = static_cast<float>(g) * kInv255;
+                dst[x * 3u + 2u] = static_cast<float>(b) * kInv255;
+            } else if (a == 0u) {
+                dst[x * 3u + 0u] = 0.0f;
+                dst[x * 3u + 1u] = 0.0f;
+                dst[x * 3u + 2u] = 0.0f;
+            } else {
+                const float inv_a = 1.0f / static_cast<float>(a);
+                dst[x * 3u + 0u] = std::min(1.0f, static_cast<float>(r) * inv_a);
+                dst[x * 3u + 1u] = std::min(1.0f, static_cast<float>(g) * inv_a);
+                dst[x * 3u + 2u] = std::min(1.0f, static_cast<float>(b) * inv_a);
+            }
+        }
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+
+    spk_image image{};
+    image.data = buffer.data();
+    image.width = info.width;
+    image.height = info.height;
+    image.channels = 3;
+
+    const std::string delta = to_string(env, delta_json);
+    char* reply = nullptr;
+    spk_session* session = spk_open(engine, &image, delta.empty() ? "{}" : delta.c_str(), &reply);
+    free_result_json(reply);
+    if (!session) {
+        LOGE("spk_open(bitmap) failed: %s", spk_last_error(engine));
+        return 0;
+    }
+    auto* out = new SessionHandle{engine, session};
+    return reinterpret_cast<jlong>(out);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_shawn_zhaoye_Engine_nativeConsumeRenderOom(JNIEnv*, jclass) {
+    const bool was_oom = g_last_render_oom;
+    g_last_render_oom = false;
+    return was_oom ? JNI_TRUE : JNI_FALSE;
+}
+
 // Returns header (int32 width, int32 height) followed by RGBA8 pixels. The
 // engine hands back RGBA16; narrowing here keeps the boundary one array.
 JNIEXPORT jbyteArray JNICALL
 Java_com_shawn_zhaoye_Engine_nativeRender(JNIEnv* env, jclass, jlong handle,
                                               jstring tier_name, jboolean full_render) {
+    g_last_jni_error.clear();
+    g_last_render_oom = false;
     auto* h = reinterpret_cast<SessionHandle*>(handle);
     if (!h) return nullptr;
 
@@ -304,13 +494,22 @@ Java_com_shawn_zhaoye_Engine_nativeRender(JNIEnv* env, jclass, jlong handle,
         return nullptr;
     }
 
-    const size_t pixel_count = static_cast<size_t>(result.width) * result.height;
+    const uint64_t pixel_count = static_cast<uint64_t>(result.width) * static_cast<uint64_t>(result.height);
+    const uint64_t total_bytes = 8u + pixel_count * 4u;
+    if (total_bytes > static_cast<uint64_t>(std::numeric_limits<jsize>::max())) {
+        LOGE("nativeRender output exceeds jbyteArray limit for %ux%u (%llu bytes)",
+             result.width, result.height, static_cast<unsigned long long>(total_bytes));
+        spk_result_free(&result);
+        g_last_render_oom = true;
+        return nullptr;
+    }
     std::vector<uint8_t> out;
     try {
-        out.resize(8 + pixel_count * 4);
+        out.resize(static_cast<size_t>(total_bytes));
     } catch (const std::bad_alloc&) {
         LOGE("nativeRender out of memory for %ux%u", result.width, result.height);
         spk_result_free(&result);
+        g_last_render_oom = true;
         return nullptr;
     }
     const int32_t w = static_cast<int32_t>(result.width);
@@ -330,8 +529,23 @@ Java_com_shawn_zhaoye_Engine_nativeRender(JNIEnv* env, jclass, jlong handle,
     spk_result_free(&result);
 
     jbyteArray array = env->NewByteArray(static_cast<jsize>(out.size()));
-    if (array) env->SetByteArrayRegion(array, 0, static_cast<jsize>(out.size()),
-                                       reinterpret_cast<const jbyte*>(out.data()));
+    if (!array || env->ExceptionCheck()) {
+        env->ExceptionClear();
+        LOGE("nativeRender NewByteArray OOM for %ux%u (%zu bytes)",
+             static_cast<unsigned>(w), static_cast<unsigned>(hgt), out.size());
+        g_last_render_oom = true;
+        return nullptr;
+    }
+    env->SetByteArrayRegion(array, 0, static_cast<jsize>(out.size()),
+                            reinterpret_cast<const jbyte*>(out.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(array);
+        LOGE("nativeRender SetByteArrayRegion failed for %ux%u",
+             static_cast<unsigned>(w), static_cast<unsigned>(hgt));
+        g_last_render_oom = true;
+        return nullptr;
+    }
     return array;
 }
 
@@ -366,6 +580,7 @@ JNIEXPORT jlong JNICALL
 Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
                                                jstring path, jint long_edge,
                                                jstring delta_json, jobjectArray info) {
+    g_last_jni_error.clear();
     auto* engine = reinterpret_cast<spk_engine*>(handle);
     if (!engine || !path) return 0;
 
@@ -400,11 +615,10 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     const std::string camera_model = raw.imgdata.idata.model;
     auto& p = raw.imgdata.params;
     p.user_qual = 3;   // AHD
-    // Half size is what makes a 42 MP ARW survive on a phone: the full demosaic
-    // is 7952 x 5320 x 3 x 2 B = 254 MB and the float frame built from it 506,
-    // and MIUI's killer took both. A request past 4000 px is a deliberate
-    // "give me everything", so it gets the full demosaic and pays for it.
-    p.half_size = (edge > 0 && edge <= 4000) ? 1 : 0;
+    // Only halve the demosaic when the sensor still supplies at least 2x the
+    // requested long edge, so 12-24 MP RAWs are not halved and upscaled back up.
+    p.half_size = (edge > 0 && edge <= 4000 &&
+                   std::max(open_w, open_h) >= static_cast<uint32_t>(edge) * 2u) ? 1 : 0;
     p.four_color_rgb = 0;
     p.output_color = 4;  // ProPhoto
     p.output_bps = 16;
@@ -547,15 +761,15 @@ Java_com_shawn_zhaoye_Engine_nativeOpenRaw(JNIEnv* env, jclass, jlong handle,
     const double total = now_ms() - t0;
     const std::string camera = json_escape(camera_make + " " + camera_model);
     const std::string libraw_ver = json_escape(LibRaw::version() ? LibRaw::version() : "");
-    char summary[640];
-    std::snprintf(summary, sizeof(summary),
-                  "{\"libraw\":\"%s\",\"camera\":\"%s\",\"raw\":\"%ux%u\","
-                  "\"decoded\":\"%ux%u\",\"downscaled\":\"%ux%u\","
+    char timings[256];
+    std::snprintf(timings, sizeof(timings),
+                  "\"raw\":\"%ux%u\",\"decoded\":\"%ux%u\",\"downscaled\":\"%ux%u\","
                   "\"unpack_ms\":%.0f,\"process_ms\":%.0f,\"convert_ms\":%.0f,"
                   "\"downscale_ms\":%.0f,\"total_ms\":%.0f}",
-                  libraw_ver.c_str(), camera.c_str(),
                   open_w, open_h, src_w, src_h, dst_w, dst_h,
                   t_unpack, t_process, t_convert, t_down, total);
+    const std::string summary = std::string("{\"libraw\":\"") + libraw_ver +
+                                "\",\"camera\":\"" + camera + "\"," + timings;
     set_info(env, info, summary);
     auto* out = new SessionHandle{engine, session};
     return reinterpret_cast<jlong>(out);

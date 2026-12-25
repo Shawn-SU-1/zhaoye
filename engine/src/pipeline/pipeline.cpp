@@ -66,6 +66,68 @@ constexpr double kMinEffectiveBlurSigma = 0.4;
 
 void fill3(double dst[3], double v) { dst[0] = dst[1] = dst[2] = v; }
 
+struct ProgressGuard {
+    Progress*& slot;
+    explicit ProgressGuard(Progress*& s, Progress* value) : slot(s) { slot = value; }
+    ~ProgressGuard() { slot = nullptr; }
+};
+
+template <typename Fn>
+void update_progress(Progress* progress, Fn&& fn) {
+    if (!progress) return;
+    if (progress->lock) {
+        std::lock_guard<std::mutex> lk(*progress->lock);
+        fn(*progress);
+    } else {
+        fn(*progress);
+    }
+}
+
+void compute_rng_coords(const GeometryParams& g, uint32_t w, uint32_t h, uint32_t band_row0,
+                        uint32_t strip_plane_h, uint32_t& band_w, uint32_t& tile_x0,
+                        uint32_t& tile_y0, uint32_t& full_w) {
+    band_w = w;
+    if (g.is_identity()) {
+        tile_x0 = 0;
+        tile_y0 = band_row0;
+        full_w = w;
+        return;
+    }
+    const uint32_t turns = uint32_t(((g.quarter_turns % 4) + 4) % 4);
+    const bool swapped = (turns % 2) == 1;
+    const double cw = std::max(swapped ? g.crop_h : g.crop_w, 1e-6);
+    const double ch = std::max(swapped ? g.crop_w : g.crop_h, 1e-6);
+    const uint32_t eff_h = strip_plane_h > 0 ? strip_plane_h : h;
+    full_w = std::max<uint32_t>(w, uint32_t(std::lround(double(w) / cw)));
+    const uint32_t full_h = std::max<uint32_t>(eff_h, uint32_t(std::lround(double(eff_h) / ch)));
+    double ox = g.crop_x;
+    double oy = g.crop_y;
+    if (turns == 1) {
+        ox = 1.0 - (g.crop_y + g.crop_h);
+        oy = g.crop_x;
+    } else if (turns == 2) {
+        ox = 1.0 - (g.crop_x + g.crop_w);
+        oy = 1.0 - (g.crop_y + g.crop_h);
+    } else if (turns == 3) {
+        ox = g.crop_y;
+        oy = 1.0 - (g.crop_x + g.crop_w);
+    }
+    ox = std::max(0.0, ox);
+    oy = std::max(0.0, oy);
+    tile_x0 = uint32_t(std::lround(ox * double(full_w)));
+    tile_y0 = band_row0 + uint32_t(std::lround(oy * double(full_h)));
+}
+
+struct BandStateGuard {
+    uint32_t& row0;
+    uint32_t& plane_h;
+    BandStateGuard(uint32_t& r, uint32_t& p) : row0(r), plane_h(p) {}
+    ~BandStateGuard() {
+        row0 = 0;
+        plane_h = 0;
+    }
+};
+
 // The (K, 3) axis and its reciprocal steps, for an axis that is *not* a scaled
 // log-exposure -- grain's density axis. `interp_tables`'s `1/dx` with 0 where
 // the axis repeats, which is what `fast_interp` does.
@@ -462,6 +524,12 @@ bool Pipeline::build(const Params& params, std::string& error) {
     node_count_ += 1;                                                    // upsample
     node_count_ += 1;                                                    // exposure
     node_count_ += 1;                                                    // boost
+    node_count_ += (params_.film_render.halation.active &&
+                    params_.film_render.halation.back_reflection &&
+                    params_.film_render.halation.headroom_ev > 0.0 &&
+                    params_.film_render.halation.halation_amount > 0.0 &&
+                    params_.film_render.halation.headroom_to_ev >
+                        params_.film_render.halation.headroom_from_ev) ? 1 : 0;  // headroom
     node_count_ += params_.camera.lens_blur_um > 0.0 ? 1 : 0;            // lens_blur
     node_count_ += (params_.film_render.overscan.active || params_.film_render.date_imprint.active) ? 1 : 0;  // overscan
     node_count_ += params_.film_render.overscan.active ? 1 : 0;           // film_present
@@ -535,9 +603,12 @@ bool Pipeline::lognormal_field(uint32_t h, uint32_t w, double mean, double std, 
     const float p[2] = {float(mean), float(std)};
     gpu::BufferRef p_buf = gpu_->upload(p, sizeof p, error);
     if (!p_buf) return false;
-    const uint32_t meta[4] = {uint32_t(out.pixels()), seed, stream0, per_channel ? 1u : 0u};
+    uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
+    compute_rng_coords(params_.io.geometry, w, h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
+    const uint32_t meta[8] = {uint32_t(out.pixels()), seed, stream0, per_channel ? 1u : 0u,
+                              band_w, tile_x0, tile_y0, full_w};
     return gpu_->dispatch("spk_lognormal_field",
-                          {gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(out.buf)},
+                          {gpu::Arg::buf(p_buf), gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out.buf)},
                           out.pixels(), error);
 }
 
@@ -587,6 +658,34 @@ bool Pipeline::node_decode_input(const Image& in, Image& out, std::string& error
     if (!params_.io.input_cctf_decoding) { out = in; return true; }
     Timer t(this, "preprocess.decode_input");
     if (!alloc_like(in, out, error)) return false;
+    const size_t ssbo_limit = gpu_->max_storage_buffer_range();
+    const size_t slice_threshold = ssbo_limit > 0
+        ? std::min<size_t>(192u << 20, ssbo_limit)
+        : (192u << 20);
+    const size_t max_band_bytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
+    if (in.bytes() > slice_threshold && in.h > 1 && in.w > 0) {
+        const size_t row_bytes = size_t(in.w) * size_t(in.c) * sizeof(float);
+        const uint32_t band_rows = std::max<uint32_t>(1u, uint32_t(max_band_bytes / row_bytes));
+        for (uint32_t y0 = 0; y0 < in.h; y0 += band_rows) {
+            const uint32_t rows = std::min(in.h - y0, band_rows);
+            const size_t band_bytes = size_t(rows) * row_bytes;
+            const uint32_t elems = rows * in.w * in.c;
+            gpu::BufferRef in_band = gpu_->alloc(band_bytes, error);
+            gpu::BufferRef out_band = gpu_->alloc(band_bytes, error);
+            const uint32_t meta[2] = {elems, input_cctf_mode_};
+            if (!in_band || !out_band ||
+                !gpu_->copy(in_band.get(), 0, in.buf.get(), size_t(y0) * row_bytes, band_bytes, error) ||
+                !gpu_->dispatch("spk_cctf_decode",
+                                {gpu::Arg::buf(in_band), gpu::Arg::inline_bytes(meta, 2),
+                                 gpu::Arg::buf(out_band)},
+                                elems, error) ||
+                !gpu_->copy(out.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0, band_bytes, error) ||
+                !gpu_->flush(error)) {
+                return false;
+            }
+        }
+        return true;
+    }
     const uint32_t meta[2] = {uint32_t(in.elements()), input_cctf_mode_};
     return gpu_->dispatch("spk_cctf_decode",
                           {gpu::Arg::buf(in.buf), gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out.buf)},
@@ -641,7 +740,11 @@ bool Pipeline::node_geometry(const Image& in, Image& out, std::string& error) {
     // buffer via vkCmdCopyBuffer (which uses 64-bit offsets) so the shader always
     // indexes well below 256 MiB.
     Image src = in;
-    if (in.bytes() > (192u << 20) && in.h > 4) {
+    const size_t ssbo_limit = gpu_->max_storage_buffer_range();
+    const size_t slice_threshold = ssbo_limit > 0
+        ? std::min<size_t>(192u << 20, ssbo_limit)
+        : (192u << 20);
+    if (in.bytes() > slice_threshold && in.h > 4) {
         const double u_bounds[2] = {0.5, std::max(0.5, double(cw) - 0.5)};
         const double v_bounds[2] = {0.5, std::max(0.5, double(ch) - 0.5)};
         double min_fy = double(in.h), max_fy = -1.0;
@@ -731,10 +834,16 @@ bool Pipeline::legacy_exposure_ev(const std::vector<double>& Y, uint32_t sh, uin
     double exposure = 1.0;
     if (method == "average") {
         double sum = 0.0;
-        for (double v : Y) sum += v;
-        exposure = (sum / double(Y.size())) / kMidgray;
+        size_t valid = 0;
+        for (double v : Y) {
+            if (std::isfinite(v)) { sum += v; ++valid; }
+        }
+        exposure = valid > 0 ? (sum / double(valid)) / kMidgray : 1.0;
     } else if (method == "median") {
-        std::vector<double> sorted = Y;
+        std::vector<double> sorted;
+        sorted.reserve(Y.size());
+        for (double v : Y) sorted.push_back(std::isfinite(v) ? v : 0.0);
+        if (sorted.empty()) { ev = 0.0; return true; }
         std::sort(sorted.begin(), sorted.end());
         const size_t m = sorted.size();
         const double median = m % 2 ? sorted[m / 2] : 0.5 * (sorted[m / 2 - 1] + sorted[m / 2]);
@@ -751,11 +860,13 @@ bool Pipeline::legacy_exposure_ev(const std::vector<double>& Y, uint32_t sh, uin
         double mass = 0.0, weighted = 0.0;
         for (size_t i = 0; i < sh; ++i)
             for (size_t j = 0; j < sw; ++j) {
+                const double v = Y[i * sw + j];
+                if (!std::isfinite(v)) continue;
                 const double w = std::exp(-(xs[j] * xs[j] + ys[i] * ys[i]) / (2.0 * sigma * sigma));
                 mass += w;
-                weighted += Y[i * sw + j] * w;
+                weighted += v * w;
             }
-        exposure = (weighted / mass) / kMidgray;
+        exposure = mass > 0.0 ? (weighted / mass) / kMidgray : 1.0;
     } else {
         // Unreachable through the wire (`validate_delta` rejects a name this
         // is not) and kept as the meter's own backstop for a `Params` built in
@@ -778,7 +889,10 @@ ExposureEvs Pipeline::exposure_evs_from(const std::vector<double>& raw, uint32_t
     // edge of a scan, the letterbox of a video grab — from running away with
     // the mean. 0.184 * 2^-12 is twelve stops under mid-grey.
     std::vector<double> y(n);
-    for (size_t i = 0; i < n; ++i) y[i] = std::max(raw[i], kMeterFloor);
+    for (size_t i = 0; i < n; ++i) {
+        const double v = raw[i];
+        y[i] = std::isfinite(v) ? std::max(v, kMeterFloor) : kMeterFloor;
+    }
 
     // `P(q)`: the element at 0-based rank k of the sorted sample, **k in exact
     // integer division**. Computing `q/100 * (n-1)` in floating point is the
@@ -800,7 +914,8 @@ ExposureEvs Pipeline::exposure_evs_from(const std::vector<double>& raw, uint32_t
     size_t count = 0;
     for (size_t i = 0; i < n; ++i)
         if (y[i] >= p1 && y[i] <= p99) { ln_sum += std::log(y[i]); ++count; }
-    out.balanced = -std::log2(std::exp(ln_sum / double(count)) / kMidgray);
+    out.balanced = count > 0 ? -std::log2(std::exp(ln_sum / double(count)) / kMidgray) : 0.0;
+    if (!std::isfinite(out.balanced)) out.balanced = 0.0;
 
     // `center` is the same statistic through today's centre-weighted grid:
     // the weights move *where* the mean is taken, not what is trimmed, and
@@ -820,7 +935,8 @@ ExposureEvs Pipeline::exposure_evs_from(const std::vector<double>& raw, uint32_t
             mass += w;
             weighted += std::log(v) * w;
         }
-    out.center = -std::log2(std::exp(weighted / mass) / kMidgray);
+    out.center = mass > 0.0 ? -std::log2(std::exp(weighted / mass) / kMidgray) : out.balanced;
+    if (!std::isfinite(out.center)) out.center = out.balanced;
 
     // The protect modes are **bounds on balanced, not meters of their own**:
     // a frame with nothing at risk comes out at exactly `balanced`, and the
@@ -963,7 +1079,7 @@ bool Pipeline::node_exposure(const Image& in, Image& out, std::string& error) {
 bool Pipeline::node_boost(const Image& in, Image& out, std::string& error) {
     const HalationParams& hal = params_.film_render.halation;
     if (hal.boost_ev == 0.0) {
-        if (progress_) progress_->film_boost_reference_max.reset();
+        update_progress(progress_, [](Progress& p) { p.film_boost_reference_max.reset(); });
         out = in;
         return true;
     }
@@ -977,7 +1093,8 @@ bool Pipeline::node_boost(const Image& in, Image& out, std::string& error) {
     } else if (!device_max(in, max_raw, error)) {
         return false;
     }
-    if (progress_) progress_->film_boost_reference_max = max_raw;
+    if (!std::isfinite(max_raw) || max_raw < 0.0) max_raw = 0.0;
+    update_progress(progress_, [max_raw](Progress& p) { p.film_boost_reference_max = max_raw; });
     if (max_raw == 0.0) {
         double s[3], t0[3];
         fill3(s, 0.0);
@@ -1025,7 +1142,7 @@ bool Pipeline::node_headroom(const Image& in, Image& out, std::string& error) {
     const HalationParams& hal = params_.film_render.halation;
     if (!(hal.active && hal.back_reflection && hal.headroom_ev > 0.0 && hal.halation_amount > 0.0 &&
           hal.headroom_to_ev > hal.headroom_from_ev)) {
-        if (progress_) progress_->headroom_reference_max.reset();
+        update_progress(progress_, [](Progress& p) { p.headroom_reference_max.reset(); });
         out = in;
         return true;
     }
@@ -1036,8 +1153,12 @@ bool Pipeline::node_headroom(const Image& in, Image& out, std::string& error) {
     } else if (!device_max(in, clip, error)) {
         return false;
     }
-    if (progress_) progress_->headroom_reference_max = clip;
-    if (!(clip > 0.0)) { out = in; return true; }
+    if (!std::isfinite(clip) || !(clip > 0.0)) {
+        update_progress(progress_, [](Progress& p) { p.headroom_reference_max.reset(); });
+        out = in;
+        return true;
+    }
+    update_progress(progress_, [clip](Progress& p) { p.headroom_reference_max = clip; });
     const float p[7] = {float(1.0 / clip), float(kHeadroomClipFromEv),
                         float(1.0 / (kHeadroomClipToEv - kHeadroomClipFromEv)),
                         float(hal.headroom_ev), float(1.0 / kMidgray), float(hal.headroom_from_ev),
@@ -1445,13 +1566,16 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
 
         if (!dye_clouds) {
             if (!alloc_like(in, grain, error)) return false;
-            const uint32_t meta[4] = {uint32_t(k), uint32_t(in.pixels()),
-                                      params_.film.info.is_positive() ? 1u : 0u, seed};
+            uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
+            compute_rng_coords(params_.io.geometry, in.w, in.h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
+            const uint32_t meta[8] = {uint32_t(k), uint32_t(in.pixels()),
+                                      params_.film.info.is_positive() ? 1u : 0u, seed,
+                                      band_w, tile_x0, tile_y0, full_w};
             if (!gpu_->dispatch("spk_grain_layers",
                                 {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
                                  gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
                                  gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                 gpu::Arg::inline_bytes(meta, 4), gpu::Arg::buf(grain.buf)},
+                                 gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(grain.buf)},
                                 in.pixels(), error)) return false;
         } else {
             // The dye-cloud blur is per (sub-layer, channel), so each
@@ -1461,16 +1585,19 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
             grain.h = in.h; grain.w = in.w; grain.c = 3;
             grain.buf = gpu_->alloc_zeroed(in.bytes(), error);
             if (!grain.buf) return false;
+            uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
+            compute_rng_coords(params_.io.geometry, in.w, in.h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
             for (uint32_t sl = 0; sl < 3; ++sl) {
                 Image layer;
                 if (!alloc_like(in, layer, error)) return false;
-                const uint32_t meta[5] = {uint32_t(k), uint32_t(in.pixels()),
-                                          params_.film.info.is_positive() ? 1u : 0u, seed, sl};
+                const uint32_t meta[9] = {uint32_t(k), uint32_t(in.pixels()),
+                                          params_.film.info.is_positive() ? 1u : 0u, seed, sl,
+                                          band_w, tile_x0, tile_y0, full_w};
                 if (!gpu_->dispatch("spk_grain_layer_one",
                                     {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
                                      gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
                                      gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                     gpu::Arg::inline_bytes(meta, 5), gpu::Arg::buf(layer.buf)},
+                                     gpu::Arg::inline_bytes(meta, 9), gpu::Arg::buf(layer.buf)},
                                     in.pixels(), error)) return false;
                 double sigma[3];
                 for (int ch = 0; ch < 3; ++ch)
@@ -1501,10 +1628,13 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         gpu::BufferRef streams_buf = gpu_->upload_u32(streams, 3, error);
         if (!lp_buf || !streams_buf) return false;
         if (!alloc_like(in, grain, error)) return false;
-        const uint32_t meta[3] = {uint32_t(in.pixels()), uint32_t(nsub), seed};
+        uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
+        compute_rng_coords(params_.io.geometry, in.w, in.h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
+        const uint32_t meta[7] = {uint32_t(in.pixels()), uint32_t(nsub), seed,
+                                  band_w, tile_x0, tile_y0, full_w};
         if (!gpu_->dispatch("spk_grain_simple",
                             {gpu::Arg::buf(in.buf), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
-                             gpu::Arg::inline_bytes(meta, 3), gpu::Arg::buf(grain.buf)},
+                             gpu::Arg::inline_bytes(meta, 7), gpu::Arg::buf(grain.buf)},
                             in.pixels(), error)) return false;
         double s[3], t0[3];
         fill3(s, 1.0 / double(nsub));
@@ -1970,7 +2100,12 @@ bool Pipeline::film_prefix(const Image& in, const FrameShape& frame, Image& cur,
     // assumed: the hash of every un-striped render is byte-identical across
     // this change.
     const GrainParams& film_grain = params_.film_render.grain;
-    film_seed_ = (film_grain.active && params_.settings.grain_sampler != "exact")
+    const bool deterministic_tile =
+        params_.settings.grain_sampler == "exact" ||
+        params_.camera.auto_exposure_override_active ||
+        params_.settings.film_boost_reference_max > 0.0 ||
+        params_.settings.headroom_reference_max > 0.0;
+    film_seed_ = (film_grain.active && !deterministic_tile)
                ? fresh_seed() : 0x5EEDu;
     return true;
 }
@@ -2232,23 +2367,16 @@ std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h) const {
 
 bool Pipeline::run_film(const Image& in, Image& out, Progress* progress, std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
-    progress_ = progress;
-    if (progress_) {
-        if (progress_->lock) {
-            std::lock_guard<std::mutex> lk(*progress_->lock);
-            progress_->total_nodes = node_count_;
-            progress_->fired = 0;
-        } else {
-            progress_->total_nodes = node_count_;
-            progress_->fired = 0;
-        }
-    }
+    ProgressGuard progress_guard(progress_, progress);
+    update_progress(progress_, [this](Progress& p) {
+        p.total_nodes = node_count_;
+        p.fired = 0;
+    });
     last_ae_ev_.reset();
 
     Image cur;
     if (!film_prefix(in, FrameShape{in.h, in.w}, cur, error)) return false;
     if (!film_segment(cur, out, error)) return false;
-    progress_ = nullptr;
     return true;
 }
 
@@ -2287,6 +2415,7 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
         report.stages.push_back(std::move(entry));
     }
 
+    std::vector<StripSpan> active_plan = plan;
     size_t i = 0;
     while (i < count) {
         if (band_able[i]) {
@@ -2313,7 +2442,8 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
             // also the extra plane §4.4's nine-plane table does not know about.
             const uint32_t frame_h = chain.cur.h;
             Chain plane_out;
-            for (const StripSpan& span : plan) {
+            BandStateGuard band_guard(band_row0_, strip_plane_h_);
+            for (const StripSpan& span : active_plan) {
                 BandRead read;
                 Chain band_in;
                 if (!band_from(chain.cur, span, halo, read, band_in.cur, error)) return false;
@@ -2379,7 +2509,12 @@ bool Pipeline::run_stages_striped(const Stage* stages, size_t count, Chain& chai
             const bool ok = (this->*stages[i].run)(chain, next, error);
             if (report_sweep) blur_.set_sweep_report(nullptr);
             if (!ok) return false;
+            const uint32_t prev_h = chain.cur.h;
             chain = next;
+            if (chain.cur.h != prev_h && chain.cur.h > 0) {
+                active_plan = strip_plan(chain.cur.h);
+                report.plan = active_plan;
+            }
             if (report_sweep) {
                 report.stages[i].swept = std::move(sweep.bands);
                 report.stages[i].launches = sweep.launches;
@@ -2445,17 +2580,11 @@ bool Pipeline::band_into(const Image& band, const BandRead& read, Image& plane,
 bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
                                std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
-    progress_ = progress;
-    if (progress_) {
-        if (progress_->lock) {
-            std::lock_guard<std::mutex> lk(*progress_->lock);
-            progress_->total_nodes = node_count_;
-            progress_->fired = 0;
-        } else {
-            progress_->total_nodes = node_count_;
-            progress_->fired = 0;
-        }
-    }
+    ProgressGuard progress_guard(progress_, progress);
+    update_progress(progress_, [this](Progress& p) {
+        p.total_nodes = node_count_;
+        p.fired = 0;
+    });
     last_ae_ev_.reset();
 
     Image cur;
@@ -2469,8 +2598,9 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
     if (!run_stages_striped(kFilmStages, kFilmStageCount, chain, report.plan, report, error)) {
         return false;
     }
-    if (progress_) progress_->strips.push_back(std::move(report));
-    progress_ = nullptr;
+    update_progress(progress_, [&report](Progress& p) {
+        p.strips.push_back(std::move(report));
+    });
     out = chain.cur;
     return true;
 }
@@ -2486,7 +2616,14 @@ bool Pipeline::print_prefix(std::string& error) {
     // per pass would seam it at every boundary. Same gating condition as the
     // draw it replaces, so the sequence is unchanged.
     const GlareParams& glare = params_.print_render.glare;
-    print_seed_ = (glare.active && glare.percent * glare.amount > 0.0) ? fresh_seed() : 0u;
+    const bool deterministic_tile =
+        params_.settings.grain_sampler == "exact" ||
+        params_.camera.auto_exposure_override_active ||
+        params_.settings.film_boost_reference_max > 0.0 ||
+        params_.settings.headroom_reference_max > 0.0;
+    print_seed_ = (glare.active && glare.percent * glare.amount > 0.0)
+                ? (deterministic_tile ? 0x61A2Eu : fresh_seed())
+                : 0u;
     return true;
 }
 
@@ -2504,7 +2641,7 @@ bool Pipeline::print_segment(const Image& cmy, Image& out, std::string& error) {
 
 bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
-    progress_ = progress;
+    ProgressGuard progress_guard(progress_, progress);
     if (pixel_size_um_ <= 0.0) {
         // Every reprint is preceded by the negative that produced its input,
         // so the pitch is always known by the time this runs. Saying so beats
@@ -2512,33 +2649,25 @@ bool Pipeline::run_print(const Image& cmy, Image& out, Progress* progress, std::
         error = "run_print was called before any run_film, so the film's pixel pitch is unknown";
         return false;
     }
-    if (!print_prefix(error)) { progress_ = nullptr; return false; }
-    if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
+    if (!print_prefix(error)) return false;
+    if (!prepare_contrast_mask(cmy, error)) return false;
     const bool ok = print_segment(cmy, out, error);
     release_contrast_mask();
     if (!ok) return false;
-    if (progress_) {
-        if (progress_->lock) {
-            std::lock_guard<std::mutex> lk(*progress_->lock);
-            progress_->done = true;
-        } else {
-            progress_->done = true;
-        }
-    }
-    progress_ = nullptr;
+    update_progress(progress_, [](Progress& p) { p.done = true; });
     return true;
 }
 
 bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progress,
                                  std::string& error) {
     if (!built_) { error = "pipeline was not built"; return false; }
-    progress_ = progress;
+    ProgressGuard progress_guard(progress_, progress);
     if (pixel_size_um_ <= 0.0) {
         error = "run_print was called before any run_film, so the film's pixel pitch is unknown";
         return false;
     }
-    if (!print_prefix(error)) { progress_ = nullptr; return false; }
-    if (!prepare_contrast_mask(cmy, error)) { progress_ = nullptr; return false; }
+    if (!print_prefix(error)) return false;
+    if (!prepare_contrast_mask(cmy, error)) return false;
 
     Chain chain;
     chain.cur = cmy;
@@ -2549,17 +2678,10 @@ bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progres
                                        error);
     release_contrast_mask();
     if (!ok) return false;
-    if (progress_) {
-        if (progress_->lock) {
-            std::lock_guard<std::mutex> lk(*progress_->lock);
-            progress_->strips.push_back(std::move(report));
-            progress_->done = true;
-        } else {
-            progress_->strips.push_back(std::move(report));
-            progress_->done = true;
-        }
-    }
-    progress_ = nullptr;
+    update_progress(progress_, [&report](Progress& p) {
+        p.strips.push_back(std::move(report));
+        p.done = true;
+    });
     out = chain.cur;
     return true;
 }

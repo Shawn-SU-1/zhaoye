@@ -58,7 +58,7 @@ if [ "${fail}" -ne 0 ]; then echo "compilation failed"; exit 1; fi
 
 echo "[link]"
 "${CXX}" --target=aarch64-linux-android${API} -shared -o "${OUT}/libspektralab.so" \
-    "${OBJ}"/*.o "${LIBRAW_LIB}" -static-libstdc++ -llog -landroid \
+    "${OBJ}"/*.o "${LIBRAW_LIB}" -static-libstdc++ -llog -landroid -ljnigraphics \
     -Wl,-z,max-page-size=16384 -Wl,--gc-sections
 
 "${STRIP}" --strip-unneeded "${OUT}/libspektralab.so" 2>/dev/null || true

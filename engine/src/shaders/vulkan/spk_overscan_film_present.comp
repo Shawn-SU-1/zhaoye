@@ -120,7 +120,8 @@ void main() {
     const uint i = spk_global_index();
     if (i >= meta.v[0]) return;
     const uint cw = uint(p(P_CW));
-    const float a = film_alpha(canvas_to_film(float(i % cw), float(i / cw)));
+    const uint row0 = meta.v[1];
+    const float a = film_alpha(canvas_to_film(float(i % cw), float(i / cw + row0)));
     const vec3 c = vec3(cmy.v[3u * i], cmy.v[3u * i + 1u], cmy.v[3u * i + 2u]);
     const vec3 hole = vec3(p(P_HOLE_C), p(P_HOLE_M), p(P_HOLE_Y));
     const vec3 r3 = a * c + (1.0 - a) * hole;
