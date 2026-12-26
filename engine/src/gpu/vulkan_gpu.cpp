@@ -19,6 +19,7 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <sys/system_properties.h>
 #endif
 
 #include <algorithm>
@@ -108,6 +109,17 @@ bool env_flag_enabled(const char* name) {
     return v && *v && std::strcmp(v, "0") != 0;
 }
 
+bool prop_flag_enabled(const char* name) {
+#if defined(__ANDROID__)
+    char value[PROP_VALUE_MAX] = {};
+    const int n = __system_property_get(name, value);
+    return n > 0 && std::strcmp(value, "0") != 0;
+#else
+    (void)name;
+    return false;
+#endif
+}
+
 struct KernelSpec { const char* name; uint32_t bindings; uint32_t workgroup; };
 constexpr KernelSpec kKernels[] = {
     {"spk_math_probe", 2, 1},
@@ -170,7 +182,9 @@ class VulkanGpu final : public Gpu {
 public:
     explicit VulkanGpu(std::string shader_dir) : shader_dir_(std::move(shader_dir)) {
         transfer_timings_ = env_flag_enabled("SPEKTRAFILM_TRANSFER_TIMINGS");
-        trace_dispatch_enabled_ = env_flag_enabled("SPEKTRAFILM_TRACE_DISPATCH");
+        trace_dispatch_enabled_ =
+            env_flag_enabled("SPEKTRAFILM_TRACE_DISPATCH") ||
+            prop_flag_enabled("debug.zhaoye.trace");
     }
 
     ~VulkanGpu() override {
@@ -769,6 +783,8 @@ public:
         VkResult result = vkAllocateDescriptorSets(device_, &set_alloc, &set);
         if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL) {
             if (!flush_locked(error)) return false;
+            if (needed_inline > 0 && !ensure_inline_arena_locked(error)) return false;
+            if (!ensure_batch_open_locked(error)) return false;
             // Re-copy inline arguments at offset 0 after flush cleared inline_arena_used_.
             for (size_t i = 0; i < args.size(); ++i) {
                 if (!resolved_buffers[i]) {
@@ -782,6 +798,7 @@ public:
             result = vkAllocateDescriptorSets(device_, &set_alloc, &set);
         }
         if (result != VK_SUCCESS) {
+            if (!batch_has_work_) inline_arena_used_ = 0;
             error = vk_error("vkAllocateDescriptorSets", result);
             return false;
         }
@@ -1003,6 +1020,16 @@ private:
                     batch_desc_sets_ = 0;
                     batch_desc_bindings_ = 0;
                 }
+                std::vector<Buffer*> to_destroy;
+                {
+                    std::lock_guard<std::mutex> bl(buffers_mutex_);
+                    for (Buffer* b : buffers_) b->pending = false;
+                    to_destroy.swap(deferred_destroy_);
+                }
+                for (Buffer* b : to_destroy) {
+                    destroy_buffer(b);
+                    delete b;
+                }
                 return false;
             }
         }
@@ -1019,6 +1046,7 @@ private:
                                      VK_PIPELINE_STAGE_HOST_BIT,
                                  0, 1, &end_vis, 0, nullptr, 0, nullptr);
         }
+        bool submitted = false;
         VkResult result = vkEndCommandBuffer(batch_cmd_);
         if (result == VK_SUCCESS) {
             result = vkResetFences(device_, 1, &batch_fence_);
@@ -1029,9 +1057,15 @@ private:
             submit.commandBufferCount = 1;
             submit.pCommandBuffers = &batch_cmd_;
             result = vkQueueSubmit(queue_, 1, &submit, batch_fence_);
+            submitted = (result == VK_SUCCESS);
         }
         if (result == VK_SUCCESS) {
             result = vkWaitForFences(device_, 1, &batch_fence_, VK_TRUE, UINT64_MAX);
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST && submitted) {
+                // Ensure the GPU finishes touching submitted buffers/descriptors
+                // before we reset the pool or destroy deferred buffers.
+                vkQueueWaitIdle(queue_);
+            }
         }
         batch_open_ = false;
         batch_has_work_ = false;

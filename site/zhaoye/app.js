@@ -1,8 +1,8 @@
 const fallback = {
-  version: "0.2.6.5",
-  sha256: "91e6bd17f52c9e4483b4a64303f1339956515d9a7f0b09e410fb1e32baf3c609",
-  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.6.5",
-  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.5/Zhaoye-0.2.6.5-arm64-v8a.apk",
+  version: "0.2.6.8",
+  sha256: "63175ab6c885aecdc8c6f3264b43d3e4026af9c1b6ae92549570debb1bede7e7",
+  github_release_url: "https://github.com/Shawn-SU-1/zhaoye/releases/tag/v0.2.6.8",
+  github_apk_url: "https://github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6.8/Zhaoye-0.2.6.8-arm64-v8a.apk",
   domestic_url: "https://wwbjy.lanzouv.com/b0hebl34b",
   domestic_password: "23nt",
   baidu_url: "https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec",

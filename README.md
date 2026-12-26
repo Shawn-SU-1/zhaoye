@@ -7,14 +7,14 @@
 
 **简体中文** · [日本語](README.ja.md) · [English](README.en.md)
 
-> **下载照夜 0.2.6.5**
+> **下载照夜 0.2.6.8**
 >
 > [GitHub 正式版](https://github.com/Shawn-SU-1/zhaoye/releases/latest) ·
 > [官方网站](https://zhaoye.8889.hair/) ·
 > [蓝奏云国内快速下载（密码 23nt）](https://wwbjy.lanzouv.com/b0hebl34b) ·
 > [百度网盘（提取码 h1ec）](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)
 >
-> Android 8.0 以上、支持 Vulkan 1.1 的 arm64 真机。GitHub Release 是正式 `0.2.6.5` 发布包；
+> Android 8.0 以上、支持 Vulkan 1.1 的 arm64 真机。GitHub Release 是正式 `0.2.6.8` 发布包；
 > 国内网络可优先使用蓝奏云。App 每次启动也会自动检查新版本，失败时不会影响编辑。
 
 安卓暗房：同一份 C++20 光谱冲印引擎，用 Vulkan compute 在手机上跑，
@@ -154,7 +154,7 @@ x86 模拟器跑不了，真机需要 Vulkan 1.1 以上。
 ### 直接装
 
 到 [Releases](https://github.com/Shawn-SU-1/zhaoye/releases/latest) 取
-`Zhaoye-0.2.6.5-arm64-v8a.apk`（30.2 MB），在手机上打开安装。国内网络可使用
+`Zhaoye-0.2.6.8-arm64-v8a.apk`（30.2 MB），在手机上打开安装。国内网络可使用
 [蓝奏云（密码 23nt）](https://wwbjy.lanzouv.com/b0hebl34b) 或
 [百度网盘（提取码 h1ec）](https://pan.baidu.com/s/1f_aZvZQsR4no8KrLcxiJHQ?pwd=h1ec)。
 这是侧载，系统会问一次
@@ -162,8 +162,8 @@ x86 模拟器跑不了，真机需要 Vulkan 1.1 以上。
 `c4b5c76576838005bf90de0a55331341d9b3132e0ace0077a581385f3b43ca65`；apk 自身的校验值：
 
 ```bash
-sha256sum Zhaoye-0.2.6.5-arm64-v8a.apk
-# 91e6bd17f52c9e4483b4a64303f1339956515d9a7f0b09e410fb1e32baf3c609
+sha256sum Zhaoye-0.2.6.8-arm64-v8a.apk
+# 63175ab6c885aecdc8c6f3264b43d3e4026af9c1b6ae92549570debb1bede7e7
 ```
 
 以前在本地装过 debug 版的，**先卸载再装**：签名不同，覆盖安装会被系统拒绝。
@@ -194,11 +194,15 @@ Xiaomi MIX FOLD（`cetus` / 骁龙 888 / Adreno 660 / Android 11，v0.2.6 Vulkan
 | 6400 长边 + 片边导出（42MP RAW） | — | **24.3 s**（`6400×4240`） | 稳定 |
 | 片源原尺寸 + 片边导出（42MP 竖拍 RAW） | 历史掉线 / 半幅黑带 | **33.6 s**（`5822×8784`，51.1 MP） | 完整无接缝 |
 
-Xiaomi 15 Ultra（`xuanyuan` / 骁龙 8 Elite / Adreno 830 / Android 17，v0.2.6.1–v0.2.6.5 实测）：
+Xiaomi 15 Ultra（`xuanyuan` / 骁龙 8 Elite / Adreno 830 / Android 17，v0.2.6.1–v0.2.6.8 实测）：
 
 - 800 px 完整冲印（热态）：**24.9 ms**；缓存重印：**7.2 ms**；35mm 片边：**39.9 ms**（重印 **11.1 ms**）
 - 1600 px 完整预览（热态）：**107.7 ms**；缓存重印：**26.6 ms**；35mm 片边：**173.8 ms**（重印 **43.8 ms**）
-- 42MP Sony ARW 6400 + 片边分片导出（v0.2.6.5）：**14.8 s**（`6400×5914`，`6.5 MB`）；片源原尺寸 + 片边：**16.2 s**（`8333×7695`，64.1 MP，零接缝）
+- 42MP Sony ARW 6400 + 片边分片导出（v0.2.6.8）：**13.4 s**（`6400×5910`，`6.5 MB`）；片源原尺寸 + 片边：**19.3 s**（`8333×7695`，64.1 MP，零接缝）；竖拍 2:3 6400 分片 + 竖排片边：**16.1 s**（`5541×6000`，方向正确）
+
+vivo V2531A（`PD2531` / Adreno 613 / `128 MiB` 上限 / Android 16，v0.2.6.8 实测）：
+
+- 2000 + 片边：**7.3 s**；3200 + 片边：**16.9 s**；42MP RAW 3200 + 片边：**17.0 s**（颗粒节点行带切片后稳定无看门狗超时）
 
 八级中性灰进、八级中性灰出，单调、无偏色，趾部与肩部的压缩符合负片+相纸的响应；
 重印走缓存负片且结果确定性一致。

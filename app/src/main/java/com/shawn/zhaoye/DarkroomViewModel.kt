@@ -720,6 +720,9 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
         openJob = viewModelScope.launch {
             lastFile = file
             lastUri = null
+            frameW = 0
+            frameH = 0
+            lastSourceEdge = 0
             hasFrame = true
             val raw = isRaw(file)
             say(if (raw) "解开 RAW…" else "读入底片…")
@@ -1024,6 +1027,9 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             }
             lastUri = uri
             lastFile = null
+            frameW = 0
+            frameH = 0
+            lastSourceEdge = 0
             hasFrame = true
             rawReport = ""
             readNote = ""
@@ -1055,7 +1061,12 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             session?.let { s -> withContext(NonCancellable + native) { s.close() } }
-            currentCoroutineContext().ensureActive()
+            try {
+                currentCoroutineContext().ensureActive()
+            } catch (c: CancellationException) {
+                if (bitmap != null && !bitmap.isRecycled) bitmap.recycle()
+                throw c
+            }
             session = null
             ticket.incrementAndGet()
             preview = null
@@ -2050,9 +2061,16 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 rendered to failure
             }
+            var pendingTiled: Bitmap? = null
+            var pendingTemplateBase: Bitmap? = null
+            var pendingTemplateClean: Bitmap? = null
+            try {
             if (largeSource && (overscanOn || dateOn) && tiled.first != null && (file != null || uri != null)) {
+                pendingTiled = tiled.first
                 exportProgress = ExportProgressUi(88, if (overscanOn) "准备片边" else "准备日期", estimate)
                 val template = renderOverscanTemplate(handle, file, uri, openJpgDelta, baseExportParams)
+                pendingTemplateBase = template.base
+                pendingTemplateClean = template.clean
                 if (template.base != null) {
                     exportProgress = ExportProgressUi(93, if (overscanOn) "合成片边" else "合成日期", estimate)
                     val composed = withContext(Dispatchers.Default) {
@@ -2071,37 +2089,47 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                             )
                         }
                     }
-                    tiled.first?.recycle()
-                    template.base?.recycle()
-                    template.clean?.recycle()
+                    pendingTiled?.recycle(); pendingTiled = null
+                    pendingTemplateBase?.recycle(); pendingTemplateBase = null
+                    pendingTemplateClean?.recycle(); pendingTemplateClean = null
                     tiled = composed
                 } else {
-                    tiled.first?.recycle()
+                    pendingTiled?.recycle(); pendingTiled = null
                     tiled = template.base to template.error
                 }
             }
             val renderedOut = tiled.first
+            pendingTiled = renderedOut
             failure = tiled.second
             withContext(NonCancellable + native) { activeSession.close() }
             opened = null
             out = if (renderedOut != null && target != 0 &&
-                estimate.width > 0 && estimate.height > 0 &&
-                (renderedOut.width != estimate.width || renderedOut.height != estimate.height)
+                estimate.width > 0 && estimate.height > 0
             ) {
-                withContext(Dispatchers.Default) {
-                    runCatching {
-                        Bitmap.createScaledBitmap(
-                            renderedOut,
-                            estimate.width,
-                            estimate.height,
-                            true,
-                        )
-                    }.getOrNull()?.also { scaled ->
-                        if (scaled !== renderedOut) renderedOut.recycle()
-                    } ?: renderedOut
+                val targetLong = maxOf(estimate.width, estimate.height)
+                val curLong = maxOf(renderedOut.width, renderedOut.height)
+                if (curLong != targetLong && curLong > 0) {
+                    val ratio = targetLong.toDouble() / curLong
+                    val scaledW = (renderedOut.width * ratio).roundToInt().coerceAtLeast(1)
+                    val scaledH = (renderedOut.height * ratio).roundToInt().coerceAtLeast(1)
+                    withContext(Dispatchers.Default) {
+                        runCatching {
+                            Bitmap.createScaledBitmap(renderedOut, scaledW, scaledH, true)
+                        }.getOrNull()?.also { scaled ->
+                            if (scaled !== renderedOut) renderedOut.recycle()
+                        } ?: renderedOut
+                    }
+                } else {
+                    renderedOut
                 }
             } else {
                 renderedOut
+            }
+            pendingTiled = null
+            } finally {
+                pendingTiled?.let { if (!it.isRecycled && it !== out) it.recycle() }
+                pendingTemplateBase?.let { if (!it.isRecycled) it.recycle() }
+                pendingTemplateClean?.let { if (!it.isRecycled) it.recycle() }
             }
             Diag.log(
                 "R",
@@ -2355,10 +2383,12 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             }
 
         var delivered = false
+        var currentTile: Bitmap? = null
         try {
             var coreTop = 0
             var tileIndex = 0
             while (coreTop < height) {
+                currentCoroutineContext().ensureActive()
                 val coreBottom = minOf(height, coreTop + coreRows)
                 val readTop = maxOf(0, coreTop - halo)
                 val readBottom = minOf(height, coreBottom + halo)
@@ -2366,6 +2396,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 opened.setParams(params.toString())
                 var tile = opened.render("full", true)
                     ?: return@withContext null to opened.engineError()
+                currentTile = tile
                 if (tileIndex == 0) {
                     // A full-resolution render and the safe preview can have
                     // slightly different tone response at the same reported
@@ -2373,6 +2404,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                     // the calibrated EV for every remaining tile. The loop is
                     // bounded and normally converges in one or two passes.
                     for (attempt in 0 until 3) {
+                        currentCoroutineContext().ensureActive()
                         val scale = tile.height.toDouble() / (readBottom - readTop)
                         val probeTop = ((coreTop - readTop) * scale).roundToInt()
                         val probeBottom = ((coreBottom - readTop) * scale).roundToInt()
@@ -2402,10 +2434,12 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                         exposureForTiles =
                             (exposureForTiles + correction).coerceIn(-8.0, 8.0)
                         tile.recycle()
+                        currentTile = null
                         params = tileParams(readTop, readBottom, exposureForTiles)
                         opened.setParams(params.toString())
                         tile = opened.render("full", true)
                             ?: return@withContext null to opened.engineError()
+                        currentTile = tile
                     }
                 }
                 val sourceScale = tile.height.toDouble() / (readBottom - readTop)
@@ -2415,6 +2449,7 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 val dst = Rect(0, coreTop, width, coreBottom)
                 canvas.drawBitmap(tile, src, dst, paint)
                 tile.recycle()
+                currentTile = null
                 coreTop = coreBottom
                 tileIndex += 1
                 onProgress(
@@ -2424,9 +2459,12 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
             }
             delivered = true
             result to ""
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
             null to (t.message ?: t.toString())
         } finally {
+            currentTile?.let { if (!it.isRecycled) it.recycle() }
             if (!delivered && !result.isRecycled) result.recycle()
             if (!meterFrame.isRecycled) meterFrame.recycle()
         }
@@ -2512,11 +2550,16 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 templateSession.setParams(baseParams.toString())
                 val base = templateSession.render("preview", true)
                 if (base == null) {
+                    val reason = if (templateSession.lastErrorOom) {
+                        "无法分配片边模板内存"
+                    } else {
+                        templateSession.ownerLastError()
+                    }
                     return@withContext OverscanTemplate(
                         null,
                         null,
                         null,
-                        handle.lastError.orEmpty(),
+                        reason,
                     )
                 }
                 val gate = readFirstOverscanGate(templateSession)
@@ -2563,8 +2606,16 @@ class DarkroomViewModel(app: Application) : AndroidViewModel(app) {
                 Diag.log("EXPORT", "overscan geometry has no gate: ${geometry.take(240)}")
                 return null
             }
-            val quad = FloatArray(8) { i -> points.getDouble(i).toFloat() }
-            Diag.log("EXPORT", "overscan gate=${quad.joinToString(",")}")
+            val raw = FloatArray(8) { i -> points.getDouble(i).toFloat() }
+            // When the engine lays the strip out vertically, `gates[0]` lists
+            // corners in film order (s0,t0),(s1,t0),(s1,t1),(s0,t1), which maps
+            // to [TR, BR, BL, TL] on the canvas; rotate to [TL, TR, BR, BL].
+            val quad = if (root.optBoolean("vertical", false)) {
+                floatArrayOf(raw[6], raw[7], raw[0], raw[1], raw[2], raw[3], raw[4], raw[5])
+            } else {
+                raw
+            }
+            Diag.log("EXPORT", "overscan vertical=${root.optBoolean("vertical", false)} gate=${quad.joinToString(",")}")
             quad.takeIf { it.all { value -> value.isFinite() && value >= 0f && value <= 1f } }
         } catch (t: Throwable) {
             Diag.log("EXPORT", "overscan geometry read failed: ${t.message ?: t.toString()}")

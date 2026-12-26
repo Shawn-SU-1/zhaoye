@@ -1,5 +1,22 @@
 # 更新记录
 
+## 0.2.6.8 — 2026-12-26
+
+### 竖排片边导出修复、低端/128 MiB GPU 适配与三轮软件加固（14 项 + Adreno 613 看门狗修复）
+
+- **竖排片条分片+片边修复（P0）**：
+  - 修复 `readFirstOverscanGate()` 未读取引擎 `"vertical": true` 标志的问题，在竖排片条下自动重排片门四角点为标准 `[TL, TR, BR, BL]` 顺序，彻底解决竖拍 135、横拍 4:3 半格/`120_645`、竖拍 `120_6x7` 等分片+片边导出照片顺时针旋转 90° 与比例压扁的缺陷。
+- **低端 GPU 与 `128 MiB` 显存上限适配**：
+  - 为 `node_grain()` 引入按行带切片（`<= 128 MiB` GPU 每带 `512K px`，其它 `2M px`），解决 Adreno 613 等中低端 GPU 在 `spk_grain_layers` 单次超 2 秒撞上 KGSL 看门狗触发 `VkResult -4` 的问题（vivo V2531A / Adreno 613 / Android 16 实测 2000/3200 + 片边与 42MP RAW 3200 均稳定出图）。
+  - 为 `materialise()`（`spk_to_rgba16`）、`spk_preview_stock_lut()` 与 `spk_export_di()` 补齐自适应 `maxStorageBufferRange` 的动态 DMA 行带切片，全面覆盖 `128 MiB` 基线 Vulkan GPU 与 Adreno 660 `256 MiB` 硬件边界。
+  - 小米 15 Ultra（Adreno 830）上 42MP RAW 6400 分片+片边导出进一步提速约 **9.0%**（`14.8 s → 13.4 s`）。
+- **稳定性、安全与边界加固**：
+  - `export()` 缩放成片时严格保留引擎计算出的真实宽高比，避免切换画幅或未等预览刷新就点导出导致成片拉伸。
+  - 托管分片与片边合成中间 Bitmap 并在取消/OOM 路径统一回收；分片循环内响应协程取消并重抛 `CancellationException`。
+  - 修复 `spk_raster.cpp` NaN 顶点导致 `std::sort` 崩溃、整型溢出与缓冲区边界校验；加固 `UpdateChecker` GitHub 白名单（防 `..` 路径穿越、禁 `userInfo`/非 443 端口、512 KB 响应上限与 `rc10 > rc2` 预发布号比较）。
+  - 修复 `compute_rng_coords()` 翻转坐标、`VulkanGpu::dispatch()`/`flush_locked()` 异常路径复位、`spk_progress()` 超 `100%` 钳制与取消状态码、`jni_bridge.cpp` 错误清理与字体加载重试，以及切图清零旧帧尺寸。
+- **双机真机回归验证**：小米 15 Ultra（Adreno 830 / Android 17，含竖图 6400 分片+片边、42MP RAW 3200/6400/64.1 MP 原尺寸、38 MB JPEG、12MP/50MP DNG 及全套 UI 跑分）与 vivo V2531A（Adreno 613 / `128 MiB` / Android 16）实测通过。
+
 ## 0.2.6.5 — 2026-12-25
 
 ### 全仓稳定性审计与全面加固（70 项修复）

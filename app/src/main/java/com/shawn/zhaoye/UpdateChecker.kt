@@ -217,10 +217,14 @@ object UpdateChecker {
     internal fun isAllowedDownloadUrl(url: String, kind: UrlKind): Boolean {
         val parsed = runCatching { URI(url.trim()) }.getOrNull() ?: return false
         if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+        if (parsed.userInfo != null) return false
+        if (parsed.port != -1 && parsed.port != 443) return false
         val host = parsed.host?.lowercase() ?: return false
+        val normPath = parsed.normalize().path.orEmpty()
         return when (kind) {
             UrlKind.Github -> host == "github.com" &&
-                (parsed.path.orEmpty().startsWith("/Shawn-SU-1/zhaoye/"))
+                normPath.startsWith("/Shawn-SU-1/zhaoye/") &&
+                !normPath.contains("..")
             UrlKind.Domestic -> host == "lanzouv.com" ||
                 host.endsWith(".lanzouv.com") ||
                 host.matches(Regex("""([a-z0-9-]+\.)*lanzou[a-z]\.com"""))
@@ -357,7 +361,22 @@ object UpdateChecker {
             if (code != HttpURLConnection.HTTP_OK) {
                 throw IllegalStateException("HTTP $code: $url")
             }
-            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val maxBytes = 512 * 1024
+            return connection.inputStream.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) {
+                        throw IllegalStateException("Response too large (>$maxBytes B): $url")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
         } finally {
             handle?.dispose()
             connection.disconnect()
@@ -389,8 +408,9 @@ object UpdateChecker {
     }
 
     private fun comparePrerelease(left: String, right: String): Int {
-        val lParts = left.split('.', '-').filter { it.isNotEmpty() }
-        val rParts = right.split('.', '-').filter { it.isNotEmpty() }
+        val tokenRegex = Regex("""[a-z]+|\d+""")
+        val lParts = tokenRegex.findAll(left).map { it.value }.toList()
+        val rParts = tokenRegex.findAll(right).map { it.value }.toList()
         for (i in 0 until maxOf(lParts.size, rParts.size)) {
             val a = lParts.getOrNull(i) ?: return -1
             val b = rParts.getOrNull(i) ?: return 1

@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.2.6.8",
+    "date": "2026-12-26",
+    "title": "Vertical Film-Edge Fix, 128 MiB GPU Watchdog Slicing & Round-3 Hardening",
+    "summary": "Fixed 90° rotation and squashing on vertical-strip tiled overscan exports, added grain/output row-banding for 128 MiB GPUs, and shipped all 14 Round-3 app and engine fixes.",
+    "groups": [
+      {
+        "title": "Export & GPU Compatibility",
+        "items": [
+          "Respect the engine's vertical layout flag when reading overscan gate corners, fixing 90° clockwise rotation and aspect distortion on portrait 135, landscape 4:3 half-frame/645, and portrait 6×7 tiled exports.",
+          "Row-banded grain generation (node_grain) so mid/entry GPUs like Adreno 613 no longer hit the 2s KGSL watchdog timeout (verified on vivo Adreno 613 for 2000/3200 + film edge and 42MP RAW 3200).",
+          "Extended GPU-limit-aware DMA row slicing to final output materialise(), LUT preview, and DI export; Xiaomi 15 Ultra 42MP RAW 6400px export is another ~9.0% faster (13.4 s)."
+        ]
+      },
+      {
+        "title": "Stability, Memory & Security",
+        "items": [
+          "Preserve the engine's true aspect ratio when fitting export long edge so exporting before preview finishes never stretches prints; recycle all intermediate tiled/overscan Bitmaps on cancel or OOM.",
+          "Fixed NaN sort crash and bounds checks in the film-edge rasterizer, flip_h/flip_v grain seams across tiles, Vulkan batch failure cleanup, and progress clamping.",
+          "Hardened GitHub update URL allowlists against path traversal and huge responses, and fixed numeric prerelease comparison (rc10 > rc2)."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.2.6.5",
     "date": "2026-12-25",
     "title": "Full-Repo Audit, Engine Hardening & Zero-Copy Large JPEG Import",

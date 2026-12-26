@@ -1330,11 +1330,46 @@ bool materialise(spk_session* session, const Image& rgb, spk_result* out, std::s
     gpu::BufferRef buffer = gpu->alloc_persistent(bytes, error);
     if (!buffer) return false;
 
-    const uint32_t meta[3] = {uint32_t(rgb.pixels()), rgb.w, stride};
-    bool ok = gpu->dispatch("spk_to_rgba16",
-                            {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3),
-                             gpu::Arg::buf(buffer)},
-                            rgb.pixels(), error) && gpu->flush(error);
+    const size_t ssbo_limit = gpu->max_storage_buffer_range();
+    const size_t slice_threshold = ssbo_limit > 0
+        ? std::min<size_t>(192u << 20, ssbo_limit)
+        : (192u << 20);
+    const size_t max_band_bytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
+    const size_t src_row_bytes = size_t(rgb.w) * 3u * sizeof(float);
+    const size_t dst_row_bytes = size_t(stride) * 4u * sizeof(uint16_t);
+
+    bool ok = true;
+    if ((rgb.bytes() > slice_threshold || bytes > slice_threshold) &&
+        rgb.h > 1 && rgb.w > 0 && src_row_bytes > 0 && dst_row_bytes > 0) {
+        const uint32_t max_row_bytes = uint32_t(std::max(src_row_bytes, dst_row_bytes));
+        const uint32_t band_rows = std::max<uint32_t>(1u, uint32_t(max_band_bytes / max_row_bytes));
+        for (uint32_t y0 = 0; y0 < rgb.h; y0 += band_rows) {
+            const uint32_t rows = std::min(rgb.h - y0, band_rows);
+            const uint32_t pixels = rows * rgb.w;
+            gpu::BufferRef in_band = gpu->alloc(size_t(rows) * src_row_bytes, error);
+            gpu::BufferRef out_band = gpu->alloc(size_t(rows) * dst_row_bytes, error);
+            const uint32_t meta[3] = {pixels, rgb.w, stride};
+            if (!in_band || !out_band ||
+                !gpu->copy(in_band.get(), 0, rgb.buf.get(),
+                           size_t(y0) * src_row_bytes, size_t(rows) * src_row_bytes, error) ||
+                !gpu->dispatch("spk_to_rgba16",
+                               {gpu::Arg::buf(in_band), gpu::Arg::inline_bytes(meta, 3),
+                                gpu::Arg::buf(out_band)},
+                               pixels, error) ||
+                !gpu->copy(buffer.get(), size_t(y0) * dst_row_bytes, out_band.get(), 0,
+                           size_t(rows) * dst_row_bytes, error) ||
+                !gpu->flush(error)) {
+                ok = false;
+                break;
+            }
+        }
+    } else {
+        const uint32_t meta[3] = {uint32_t(rgb.pixels()), rgb.w, stride};
+        ok = gpu->dispatch("spk_to_rgba16",
+                           {gpu::Arg::buf(rgb.buf), gpu::Arg::inline_bytes(meta, 3),
+                            gpu::Arg::buf(buffer)},
+                           rgb.pixels(), error) && gpu->flush(error);
+    }
     if (ok) {
         out->width = rgb.w;
         out->height = rgb.h;
@@ -1728,13 +1763,46 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
         rgb.buf = gpu->alloc(rgb.bytes(), error);
         ok = static_cast<bool>(rgb.buf);
         if (ok) {
-            const uint32_t meta[2] = {uint32_t(rgb.pixels()), lut->size};
-            ok = gpu->dispatch("spk_lut3d_trilinear",
-                               {gpu::Arg::buf(negative.buf), gpu::Arg::buf(table),
-                                gpu::Arg::inline_bytes(lut->lo, 3),
-                                gpu::Arg::inline_bytes(lut->inv_span, 3),
-                                gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(rgb.buf)},
-                               rgb.pixels(), error) && gpu->flush(error);
+            const size_t ssbo_limit = gpu->max_storage_buffer_range();
+            const size_t slice_threshold = ssbo_limit > 0
+                ? std::min<size_t>(192u << 20, ssbo_limit)
+                : (192u << 20);
+            const size_t max_band_bytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
+            const size_t row_bytes = size_t(rgb.w) * 3u * sizeof(float);
+            if (rgb.bytes() > slice_threshold && rgb.h > 1 && rgb.w > 0 && row_bytes > 0) {
+                const uint32_t band_rows = std::max<uint32_t>(1u, uint32_t(max_band_bytes / row_bytes));
+                for (uint32_t y0 = 0; y0 < rgb.h; y0 += band_rows) {
+                    const uint32_t rows = std::min(rgb.h - y0, band_rows);
+                    const uint32_t pixels = rows * rgb.w;
+                    const size_t band_bytes = size_t(rows) * row_bytes;
+                    gpu::BufferRef in_band = gpu->alloc(band_bytes, error);
+                    gpu::BufferRef out_band = gpu->alloc(band_bytes, error);
+                    const uint32_t meta[2] = {pixels, lut->size};
+                    if (!in_band || !out_band ||
+                        !gpu->copy(in_band.get(), 0, negative.buf.get(),
+                                   size_t(y0) * row_bytes, band_bytes, error) ||
+                        !gpu->dispatch("spk_lut3d_trilinear",
+                                       {gpu::Arg::buf(in_band), gpu::Arg::buf(table),
+                                        gpu::Arg::inline_bytes(lut->lo, 3),
+                                        gpu::Arg::inline_bytes(lut->inv_span, 3),
+                                        gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(out_band)},
+                                       pixels, error) ||
+                        !gpu->copy(rgb.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0,
+                                   band_bytes, error) ||
+                        !gpu->flush(error)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            } else {
+                const uint32_t meta[2] = {uint32_t(rgb.pixels()), lut->size};
+                ok = gpu->dispatch("spk_lut3d_trilinear",
+                                   {gpu::Arg::buf(negative.buf), gpu::Arg::buf(table),
+                                    gpu::Arg::inline_bytes(lut->lo, 3),
+                                    gpu::Arg::inline_bytes(lut->inv_span, 3),
+                                    gpu::Arg::inline_bytes(meta, 2), gpu::Arg::buf(rgb.buf)},
+                                   rgb.pixels(), error) && gpu->flush(error);
+            }
         }
         apply_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - apply_started).count();
@@ -1743,6 +1811,9 @@ spk_status spk_preview_stock_lut(spk_session* session, const char* print_stock,
     gpu->end_frame();
     if (!ok) {
         g_error = error;
+        if (session->cancel_flag.load(std::memory_order_relaxed) || error == "render cancelled") {
+            return SPK_ERR_CANCELLED;
+        }
         return lut ? SPK_ERR_GPU : SPK_ERR_USER;
     }
 
@@ -1806,17 +1877,51 @@ spk_status spk_export_di(spk_session* session, const char* print_stock, spk_resu
         ok = static_cast<bool>(di.buf);
     }
     if (ok) {
-        const uint32_t n = uint32_t(di.elements());
-        ok = gpu->dispatch("spk_di_normalise",
-                           {gpu::Arg::buf(negative.buf), gpu::Arg::inline_bytes(lut->lo, 3),
-                            gpu::Arg::inline_bytes(lut->inv_span, 3),
-                            gpu::Arg::inline_bytes(&n, 1), gpu::Arg::buf(di.buf)},
-                           di.elements(), error) && gpu->flush(error);
+        const size_t ssbo_limit = gpu->max_storage_buffer_range();
+        const size_t slice_threshold = ssbo_limit > 0
+            ? std::min<size_t>(192u << 20, ssbo_limit)
+            : (192u << 20);
+        const size_t max_band_bytes = std::min<size_t>(128u << 20, (slice_threshold * 2u) / 3u);
+        const size_t row_bytes = size_t(di.w) * 3u * sizeof(float);
+        if (di.bytes() > slice_threshold && di.h > 1 && di.w > 0 && row_bytes > 0) {
+            const uint32_t band_rows = std::max<uint32_t>(1u, uint32_t(max_band_bytes / row_bytes));
+            for (uint32_t y0 = 0; y0 < di.h; y0 += band_rows) {
+                const uint32_t rows = std::min(di.h - y0, band_rows);
+                const uint32_t n = rows * di.w * 3u;
+                const size_t band_bytes = size_t(rows) * row_bytes;
+                gpu::BufferRef in_band = gpu->alloc(band_bytes, error);
+                gpu::BufferRef out_band = gpu->alloc(band_bytes, error);
+                if (!in_band || !out_band ||
+                    !gpu->copy(in_band.get(), 0, negative.buf.get(),
+                               size_t(y0) * row_bytes, band_bytes, error) ||
+                    !gpu->dispatch("spk_di_normalise",
+                                   {gpu::Arg::buf(in_band), gpu::Arg::inline_bytes(lut->lo, 3),
+                                    gpu::Arg::inline_bytes(lut->inv_span, 3),
+                                    gpu::Arg::inline_bytes(&n, 1), gpu::Arg::buf(out_band)},
+                                   n, error) ||
+                    !gpu->copy(di.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0,
+                               band_bytes, error) ||
+                    !gpu->flush(error)) {
+                    ok = false;
+                    break;
+                }
+            }
+        } else {
+            const uint32_t n = uint32_t(di.elements());
+            ok = gpu->dispatch("spk_di_normalise",
+                               {gpu::Arg::buf(negative.buf), gpu::Arg::inline_bytes(lut->lo, 3),
+                                gpu::Arg::inline_bytes(lut->inv_span, 3),
+                                gpu::Arg::inline_bytes(&n, 1), gpu::Arg::buf(di.buf)},
+                               di.elements(), error) && gpu->flush(error);
+        }
     }
     if (ok) ok = materialise(session, di, out, error);
     gpu->end_frame();
     if (!ok) {
         g_error = error;
+        if (session->cancel_flag.load(std::memory_order_relaxed) || error == "render cancelled") {
+            return SPK_ERR_CANCELLED;
+        }
         return lut ? SPK_ERR_GPU : SPK_ERR_USER;
     }
 
@@ -1903,7 +2008,13 @@ spk_status spk_render_digital_intermediate(spk_session* session, spk_result* out
     }
     if (ok) ok = materialise(session, rgb, out, error);
     gpu->end_frame();
-    if (!ok) { g_error = error; return SPK_ERR_GPU; }
+    if (!ok) {
+        g_error = error;
+        if (session->cancel_flag.load(std::memory_order_relaxed) || error == "render cancelled") {
+            return SPK_ERR_CANCELLED;
+        }
+        return SPK_ERR_GPU;
+    }
 
     out->elapsed_ms = std::chrono::duration<double, std::milli>(
         std::chrono::steady_clock::now() - started).count();
@@ -2480,8 +2591,12 @@ spk_status spk_progress(spk_session* session, const char* progress_id, char** ou
     Json out = Json::object();
     out.set("progress_id", Json(p.progress_id));
     out.set("stage", Json(p.stage));
-    out.set("pct", Json(p.done ? 100.0
-                               : (p.total_nodes ? 100.0 * double(p.fired) / double(p.total_nodes) : 0.0)));
+    const double pct = p.done
+        ? 100.0
+        : (p.total_nodes > 0
+               ? std::clamp(100.0 * double(p.fired) / double(p.total_nodes), 0.0, 100.0)
+               : 0.0);
+    out.set("pct", Json(pct));
     out.set("node_times", std::move(times));
     // RFC-015 P.1, additive: the EV the auto-exposure node applied to this
     // render's negative, null with the meter off.

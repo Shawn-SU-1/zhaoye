@@ -54,6 +54,8 @@ class AppErrorAndUpdateTest {
         assertTrue(UpdateChecker.isNewer("0.2.5", "0.2.5-rc1"))
         assertFalse(UpdateChecker.isNewer("0.2.5-rc1", "0.2.5"))
         assertTrue(UpdateChecker.isNewer("0.2.5-rc2", "0.2.5-rc1"))
+        assertTrue(UpdateChecker.isNewer("0.2.5-rc10", "0.2.5-rc2"))
+        assertFalse(UpdateChecker.isNewer("0.2.5-rc2", "0.2.5-rc10"))
         assertTrue(UpdateChecker.isNewer("0.2.6-beta1", "0.2.5"))
     }
 
@@ -94,6 +96,24 @@ class AppErrorAndUpdateTest {
         assertFalse(
             UpdateChecker.isAllowedDownloadUrl(
                 "https://github.com/attacker/zhaoye/releases/download/v9.9.9/evil.apk",
+                UpdateChecker.UrlKind.Github,
+            ),
+        )
+        assertFalse(
+            UpdateChecker.isAllowedDownloadUrl(
+                "https://github.com/Shawn-SU-1/zhaoye/../../attacker/evil/releases/download/v9/evil.apk",
+                UpdateChecker.UrlKind.Github,
+            ),
+        )
+        assertFalse(
+            UpdateChecker.isAllowedDownloadUrl(
+                "https://user:pass@github.com/Shawn-SU-1/zhaoye/releases/download/v0.2.6/a.apk",
+                UpdateChecker.UrlKind.Github,
+            ),
+        )
+        assertFalse(
+            UpdateChecker.isAllowedDownloadUrl(
+                "https://github.com:8443/Shawn-SU-1/zhaoye/releases/download/v0.2.6/a.apk",
                 UpdateChecker.UrlKind.Github,
             ),
         )

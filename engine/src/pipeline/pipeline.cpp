@@ -112,6 +112,8 @@ void compute_rng_coords(const GeometryParams& g, uint32_t w, uint32_t h, uint32_
         ox = g.crop_y;
         oy = 1.0 - (g.crop_x + g.crop_w);
     }
+    if (g.flip_h) ox = 1.0 - (ox + cw);
+    if (g.flip_v) oy = 1.0 - (oy + ch);
     ox = std::max(0.0, ox);
     oy = std::max(0.0, oy);
     tile_x0 = uint32_t(std::lround(ox * double(full_w)));
@@ -1564,19 +1566,56 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         gpu::BufferRef lp_buf = gpu_->upload(lp, sizeof lp, error);
         if (!lp_buf) return false;
 
+        const size_t ssbo_limit = gpu_->max_storage_buffer_range();
+        const uint32_t max_grain_pixels =
+            (ssbo_limit > 0 && ssbo_limit <= (128u << 20)) ? 524288u : 2097152u;
+        const size_t row_bytes = size_t(in.w) * 3u * sizeof(float);
+
         if (!dye_clouds) {
             if (!alloc_like(in, grain, error)) return false;
             uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
             compute_rng_coords(params_.io.geometry, in.w, in.h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
-            const uint32_t meta[8] = {uint32_t(k), uint32_t(in.pixels()),
-                                      params_.film.info.is_positive() ? 1u : 0u, seed,
-                                      band_w, tile_x0, tile_y0, full_w};
-            if (!gpu_->dispatch("spk_grain_layers",
-                                {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
-                                 gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
-                                 gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                 gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(grain.buf)},
-                                in.pixels(), error)) return false;
+            if (in.pixels() > max_grain_pixels && in.h > 1 && in.w > 0 && row_bytes > 0) {
+                const uint32_t band_rows = std::max<uint32_t>(1u, max_grain_pixels / in.w);
+                for (uint32_t y0 = 0; y0 < in.h; y0 += band_rows) {
+                    if (progress_ && progress_->is_cancelled()) {
+                        error = "render cancelled";
+                        return false;
+                    }
+                    const uint32_t rows = std::min(in.h - y0, band_rows);
+                    const uint32_t pixels = rows * in.w;
+                    const size_t band_bytes = size_t(rows) * row_bytes;
+                    gpu::BufferRef in_band = gpu_->alloc(band_bytes, error);
+                    gpu::BufferRef out_band = gpu_->alloc(band_bytes, error);
+                    const uint32_t meta[8] = {uint32_t(k), pixels,
+                                              params_.film.info.is_positive() ? 1u : 0u, seed,
+                                              band_w, tile_x0, tile_y0 + y0, full_w};
+                    if (!in_band || !out_band ||
+                        !gpu_->copy(in_band.get(), 0, in.buf.get(),
+                                    size_t(y0) * row_bytes, band_bytes, error) ||
+                        !gpu_->dispatch("spk_grain_layers",
+                                        {gpu::Arg::buf(in_band), gpu::Arg::buf(baked_.grain_xa),
+                                         gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                                         gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                                         gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(out_band)},
+                                        pixels, error) ||
+                        !gpu_->copy(grain.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0,
+                                    band_bytes, error) ||
+                        !gpu_->flush(error)) {
+                        return false;
+                    }
+                }
+            } else {
+                const uint32_t meta[8] = {uint32_t(k), uint32_t(in.pixels()),
+                                          params_.film.info.is_positive() ? 1u : 0u, seed,
+                                          band_w, tile_x0, tile_y0, full_w};
+                if (!gpu_->dispatch("spk_grain_layers",
+                                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
+                                     gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                                     gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                                     gpu::Arg::inline_bytes(meta, 8), gpu::Arg::buf(grain.buf)},
+                                    in.pixels(), error)) return false;
+            }
         } else {
             // The dye-cloud blur is per (sub-layer, channel), so each
             // sub-layer is drawn on its own, blurred with that sub-layer's
@@ -1590,15 +1629,47 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
             for (uint32_t sl = 0; sl < 3; ++sl) {
                 Image layer;
                 if (!alloc_like(in, layer, error)) return false;
-                const uint32_t meta[9] = {uint32_t(k), uint32_t(in.pixels()),
-                                          params_.film.info.is_positive() ? 1u : 0u, seed, sl,
-                                          band_w, tile_x0, tile_y0, full_w};
-                if (!gpu_->dispatch("spk_grain_layer_one",
-                                    {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
-                                     gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
-                                     gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
-                                     gpu::Arg::inline_bytes(meta, 9), gpu::Arg::buf(layer.buf)},
-                                    in.pixels(), error)) return false;
+                if (in.pixels() > max_grain_pixels && in.h > 1 && in.w > 0 && row_bytes > 0) {
+                    const uint32_t band_rows = std::max<uint32_t>(1u, max_grain_pixels / in.w);
+                    for (uint32_t y0 = 0; y0 < in.h; y0 += band_rows) {
+                        if (progress_ && progress_->is_cancelled()) {
+                            error = "render cancelled";
+                            return false;
+                        }
+                        const uint32_t rows = std::min(in.h - y0, band_rows);
+                        const uint32_t pixels = rows * in.w;
+                        const size_t band_bytes = size_t(rows) * row_bytes;
+                        gpu::BufferRef in_band = gpu_->alloc(band_bytes, error);
+                        gpu::BufferRef out_band = gpu_->alloc(band_bytes, error);
+                        const uint32_t meta[9] = {uint32_t(k), pixels,
+                                                  params_.film.info.is_positive() ? 1u : 0u, seed, sl,
+                                                  band_w, tile_x0, tile_y0 + y0, full_w};
+                        if (!in_band || !out_band ||
+                            !gpu_->copy(in_band.get(), 0, in.buf.get(),
+                                        size_t(y0) * row_bytes, band_bytes, error) ||
+                            !gpu_->dispatch("spk_grain_layer_one",
+                                            {gpu::Arg::buf(in_band), gpu::Arg::buf(baked_.grain_xa),
+                                             gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                                             gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                                             gpu::Arg::inline_bytes(meta, 9), gpu::Arg::buf(out_band)},
+                                            pixels, error) ||
+                            !gpu_->copy(layer.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0,
+                                        band_bytes, error) ||
+                            !gpu_->flush(error)) {
+                            return false;
+                        }
+                    }
+                } else {
+                    const uint32_t meta[9] = {uint32_t(k), uint32_t(in.pixels()),
+                                              params_.film.info.is_positive() ? 1u : 0u, seed, sl,
+                                              band_w, tile_x0, tile_y0, full_w};
+                    if (!gpu_->dispatch("spk_grain_layer_one",
+                                        {gpu::Arg::buf(in.buf), gpu::Arg::buf(baked_.grain_xa),
+                                         gpu::Arg::buf(baked_.grain_inv), gpu::Arg::buf(baked_.grain_ylay),
+                                         gpu::Arg::buf(lp_buf), gpu::Arg::buf(baked_.grain_streams),
+                                         gpu::Arg::inline_bytes(meta, 9), gpu::Arg::buf(layer.buf)},
+                                        in.pixels(), error)) return false;
+                }
                 double sigma[3];
                 for (int ch = 0; ch < 3; ++ch)
                     sigma[ch] = sigma_particle[sl][size_t(ch)] > kMinEffectiveBlurSigma
@@ -1630,12 +1701,45 @@ bool Pipeline::grain_realise(const Image& in, Image& out, std::string& error) {
         if (!alloc_like(in, grain, error)) return false;
         uint32_t band_w = 0, tile_x0 = 0, tile_y0 = 0, full_w = 0;
         compute_rng_coords(params_.io.geometry, in.w, in.h, band_row0_, strip_plane_h_, band_w, tile_x0, tile_y0, full_w);
-        const uint32_t meta[7] = {uint32_t(in.pixels()), uint32_t(nsub), seed,
-                                  band_w, tile_x0, tile_y0, full_w};
-        if (!gpu_->dispatch("spk_grain_simple",
-                            {gpu::Arg::buf(in.buf), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
-                             gpu::Arg::inline_bytes(meta, 7), gpu::Arg::buf(grain.buf)},
-                            in.pixels(), error)) return false;
+        const size_t ssbo_limit = gpu_->max_storage_buffer_range();
+        const uint32_t max_grain_pixels =
+            (ssbo_limit > 0 && ssbo_limit <= (128u << 20)) ? 524288u : 2097152u;
+        const size_t row_bytes = size_t(in.w) * 3u * sizeof(float);
+        if (in.pixels() > max_grain_pixels && in.h > 1 && in.w > 0 && row_bytes > 0) {
+            const uint32_t band_rows = std::max<uint32_t>(1u, max_grain_pixels / in.w);
+            for (uint32_t y0 = 0; y0 < in.h; y0 += band_rows) {
+                if (progress_ && progress_->is_cancelled()) {
+                    error = "render cancelled";
+                    return false;
+                }
+                const uint32_t rows = std::min(in.h - y0, band_rows);
+                const uint32_t pixels = rows * in.w;
+                const size_t band_bytes = size_t(rows) * row_bytes;
+                gpu::BufferRef in_band = gpu_->alloc(band_bytes, error);
+                gpu::BufferRef out_band = gpu_->alloc(band_bytes, error);
+                const uint32_t meta[7] = {pixels, uint32_t(nsub), seed,
+                                          band_w, tile_x0, tile_y0 + y0, full_w};
+                if (!in_band || !out_band ||
+                    !gpu_->copy(in_band.get(), 0, in.buf.get(),
+                                size_t(y0) * row_bytes, band_bytes, error) ||
+                    !gpu_->dispatch("spk_grain_simple",
+                                    {gpu::Arg::buf(in_band), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
+                                     gpu::Arg::inline_bytes(meta, 7), gpu::Arg::buf(out_band)},
+                                    pixels, error) ||
+                    !gpu_->copy(grain.buf.get(), size_t(y0) * row_bytes, out_band.get(), 0,
+                                band_bytes, error) ||
+                    !gpu_->flush(error)) {
+                    return false;
+                }
+            }
+        } else {
+            const uint32_t meta[7] = {uint32_t(in.pixels()), uint32_t(nsub), seed,
+                                      band_w, tile_x0, tile_y0, full_w};
+            if (!gpu_->dispatch("spk_grain_simple",
+                                {gpu::Arg::buf(in.buf), gpu::Arg::buf(lp_buf), gpu::Arg::buf(streams_buf),
+                                 gpu::Arg::inline_bytes(meta, 7), gpu::Arg::buf(grain.buf)},
+                                in.pixels(), error)) return false;
+        }
         double s[3], t0[3];
         fill3(s, 1.0 / double(nsub));
         for (int c = 0; c < 3; ++c) t0[c] = -g.density_min[c];

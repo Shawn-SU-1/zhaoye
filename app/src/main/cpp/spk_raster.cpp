@@ -53,7 +53,9 @@ void set_font_blob(int face, const unsigned char* data, int size) {
     if (offset < 0 || !stbtt_InitFont(&f.info, data, offset)) return;
     // head.unitsPerEm lives at head+18. stbtt keeps the table offsets but not
     // this field, and the em size is what CTFont's `size` means.
-    f.units_per_em = f.info.head ? tt_u16(data + f.info.head + 18) : 1000;
+    f.units_per_em = (f.info.head > 0 && size >= 20 && f.info.head <= size - 20)
+                         ? tt_u16(data + f.info.head + 18)
+                         : 1000;
     if (f.units_per_em <= 0) f.units_per_em = 1000;
     f.ok = true;
 }
@@ -156,6 +158,7 @@ void Canvas::set_text_matrix(double x, double y) { text_m_[0] = x; text_m_[1] = 
 void Canvas::push_point(double x, double y) {
     const double dx = ctm_[0] * x + ctm_[2] * y + ctm_[4];
     const double dy = ctm_[1] * x + ctm_[3] * y + ctm_[5];
+    if (!std::isfinite(dx) || !std::isfinite(dy)) return;
     path_.push_back(dx);
     path_.push_back(dy);
 }
@@ -170,6 +173,8 @@ void Canvas::emit_contour(std::vector<double>& pts) {
             Seg s;
             s.x0 = pts[2 * i]; s.y0 = pts[2 * i + 1];
             s.x1 = pts[2 * j]; s.y1 = pts[2 * j + 1];
+            if (!std::isfinite(s.x0) || !std::isfinite(s.y0) ||
+                !std::isfinite(s.x1) || !std::isfinite(s.y1)) continue;
             if (s.y0 == s.y1 && s.x0 == s.x1) continue;
             edges_.push_back(s);
         }
@@ -219,9 +224,12 @@ void Canvas::fill_path() {
         ymin = std::min({ymin, e.y0, e.y1});
         ymax = std::max({ymax, e.y0, e.y1});
     }
-    const int py0 = std::max(0, int(std::floor(ymin)));
-    const int py1 = std::min(h_ - 1, int(std::ceil(ymax)));
-    if (py1 < py0) { edges_.clear(); return; }
+    if (!std::isfinite(ymin) || !std::isfinite(ymax)) { edges_.clear(); return; }
+    const double clamped_ymin = std::clamp(std::floor(ymin), 0.0, double(h_ - 1));
+    const double clamped_ymax = std::clamp(std::ceil(ymax), 0.0, double(h_ - 1));
+    const int py0 = int(clamped_ymin);
+    const int py1 = int(clamped_ymax);
+    if (ymax < 0.0 || ymin > double(h_ - 1) || py1 < py0) { edges_.clear(); return; }
 
     const double src_gray = std::clamp(gray_, 0.0, 1.0);
     const double inv_sub = 1.0 / double(kSub);
@@ -237,7 +245,10 @@ void Canvas::fill_path() {
             for (const Seg& e : edges_) {
                 const double y0 = e.y0, y1 = e.y1;
                 if ((sy >= y0 && sy < y1) || (sy >= y1 && sy < y0)) {
-                    const double x = e.x0 + (sy - y0) * (e.x1 - e.x0) / (y1 - y0);
+                    const double dy = y1 - y0;
+                    if (!std::isfinite(dy) || dy == 0.0) continue;
+                    const double x = e.x0 + (sy - y0) * (e.x1 - e.x0) / dy;
+                    if (!std::isfinite(x)) continue;
                     hits_.push_back({x, y1 > y0 ? 1 : -1});
                 }
             }
@@ -252,9 +263,10 @@ void Canvas::fill_path() {
                     xL = hits_[i].x;                    // a span opens here
                 } else if (before != 0 && winding == 0) {
                     const double xR = hits_[i].x;       // and closes here
-                    if (xR <= xL) continue;
-                    const int c0 = std::max(0, int(std::floor(xL)));
-                    const int c1 = std::min(w_ - 1, int(std::ceil(xR)) - 1);
+                    if (!std::isfinite(xL) || !std::isfinite(xR) || xR <= xL) continue;
+                    if (xR <= 0.0 || xL >= double(w_)) continue;
+                    const int c0 = int(std::clamp(std::floor(xL), 0.0, double(w_ - 1)));
+                    const int c1 = int(std::clamp(std::ceil(xR) - 1.0, 0.0, double(w_ - 1)));
                     if (c1 < c0) continue;
                     for (int c = c0; c <= c1; ++c) {
                         const double l = std::max(xL, double(c)), r = std::min(xR, double(c + 1));
@@ -366,7 +378,8 @@ void Canvas::show_text(const char* postscript_name, double size, const std::stri
 // ---------------------------------------------------------------------------
 
 bool gaussian_planar(std::vector<float>& buf, int w, int h, const float* kernel, int taps, bool horizontal) {
-    if (buf.empty() || w <= 0 || h <= 0 || !kernel || taps <= 0) return false;
+    if (buf.empty() || w <= 0 || h <= 0 || !kernel || taps <= 0 || (taps % 2) == 0) return false;
+    if (size_t(w) > buf.size() / size_t(h)) return false;
     const int r = taps / 2;
     std::vector<float> src(buf.size());
     src.swap(buf);

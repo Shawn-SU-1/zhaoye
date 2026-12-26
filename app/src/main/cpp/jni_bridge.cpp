@@ -180,7 +180,8 @@ std::string json_error(const std::string& message) {
 // assets/engine/fonts, so Assets.kt unpacks them next to the profiles and the
 // kernels; the buffers must outlive the process because stb_truetype keeps
 // pointers into them. Load once so engine recovery never reallocates live blobs.
-std::once_flag g_fonts_once;
+std::mutex g_fonts_mutex;
+bool g_fonts_loaded = false;
 std::vector<unsigned char> g_font_sans, g_font_bold, g_font_mono;
 
 bool read_file(const std::string& path, std::vector<unsigned char>& out) {
@@ -198,26 +199,36 @@ bool read_file(const std::string& path, std::vector<unsigned char>& out) {
 }
 
 void load_fonts(const std::string& dir) {
-    std::call_once(g_fonts_once, [&dir]() {
-        const std::string fonts = dir + "/fonts/";
-        bool ok = read_file(fonts + "DroidSans.ttf", g_font_sans);
-        ok &= read_file(fonts + "DroidSans-Bold.ttf", g_font_bold);
-        ok &= read_file(fonts + "DroidSansMono.ttf", g_font_mono);
-        if (!ok) {
-            LOGE("fonts: cannot read the three faces from %s", fonts.c_str());
-        }
-        spk::port::set_font_blob(spk::port::kFaceSans, g_font_sans.data(), int(g_font_sans.size()));
-        spk::port::set_font_blob(spk::port::kFaceSansBold, g_font_bold.data(), int(g_font_bold.size()));
-        spk::port::set_font_blob(spk::port::kFaceMono, g_font_mono.data(), int(g_font_mono.size()));
-        LOGI("fonts: sans=%zu bold=%zu mono=%zu bytes, ready=%d", g_font_sans.size(), g_font_bold.size(),
-             g_font_mono.size(), int(spk::port::fonts_ready()));
-    });
+    std::lock_guard<std::mutex> lock(g_fonts_mutex);
+    if (g_fonts_loaded) return;
+    const std::string fonts = dir + "/fonts/";
+    bool ok = read_file(fonts + "DroidSans.ttf", g_font_sans);
+    ok &= read_file(fonts + "DroidSans-Bold.ttf", g_font_bold);
+    ok &= read_file(fonts + "DroidSansMono.ttf", g_font_mono);
+    if (!ok) {
+        LOGE("fonts: cannot read the three faces from %s", fonts.c_str());
+    }
+    spk::port::set_font_blob(spk::port::kFaceSans, g_font_sans.data(), int(g_font_sans.size()));
+    spk::port::set_font_blob(spk::port::kFaceSansBold, g_font_bold.data(), int(g_font_bold.size()));
+    spk::port::set_font_blob(spk::port::kFaceMono, g_font_mono.data(), int(g_font_mono.size()));
+    const bool ready = spk::port::fonts_ready();
+    if (ok && ready) g_fonts_loaded = true;
+    LOGI("fonts: sans=%zu bold=%zu mono=%zu bytes, ready=%d", g_font_sans.size(), g_font_bold.size(),
+         g_font_mono.size(), int(ready));
 }
 
 void set_info(JNIEnv* env, jobjectArray info, const std::string& text) {
     if (!info || env->GetArrayLength(info) < 1) return;
     jstring value = to_jstring(env, text);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return;
+    }
+    if (!value) return;
     env->SetObjectArrayElement(info, 0, value);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
     env->DeleteLocalRef(value);
 }
 
@@ -227,6 +238,7 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_shawn_zhaoye_Engine_nativeCreate(JNIEnv* env, jclass, jstring resources_dir) {
+    g_last_jni_error.clear();
     const std::string dir = to_string(env, resources_dir);
     load_fonts(dir);
     spk_engine* engine = spk_engine_create(dir.c_str(), nullptr);
@@ -292,6 +304,7 @@ Java_com_shawn_zhaoye_Engine_nativeOpen(JNIEnv* env, jclass, jlong handle,
     try {
         buffer.resize(static_cast<size_t>(required));
     } catch (const std::bad_alloc&) {
+        g_last_jni_error = "无法分配图片内存（out of memory）";
         LOGE("nativeOpen out of memory for %dx%d", width, height);
         return 0;
     }
